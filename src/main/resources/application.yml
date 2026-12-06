@@ -17,3 +17,9 @@ management:
     web:
       exposure:
         include: health,info
+
+claims:
+  # ASSUMPTION: placeholder codes for the six APAC markets. Replace with the real list.
+  # A market must also have seeded teams (see V2__reference_data.sql) for claims to be routed.
+  markets: [AU, NZ, SG, HK, MY, TH]
+  events-topic: claims.claim-events
