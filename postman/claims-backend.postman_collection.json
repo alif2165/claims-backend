@@ -1,0 +1,1706 @@
+{
+  "info": {
+    "_postman_id": "01cba281-dfe2-48ab-95f1-6b429f6d9bc1",
+    "name": "Claims Backend API",
+    "description": "All endpoints of the claims backend. Run the folders in order with the Collection Runner: ids are captured into collection variables as you go. Identity is stubbed with X-Actor-Id / X-Actor-Role headers. Start the stack with `docker compose up --build` first.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080"
+    },
+    {
+      "key": "claimantId",
+      "value": "cust-postman"
+    },
+    {
+      "key": "otherClaimantId",
+      "value": "cust-someone-else"
+    },
+    {
+      "key": "handlerId",
+      "value": "sg-motor-handler-1"
+    },
+    {
+      "key": "handler2Id",
+      "value": "sg-motor-handler-2"
+    },
+    {
+      "key": "auHandlerId",
+      "value": "au-property-handler-1"
+    },
+    {
+      "key": "managerId",
+      "value": "sg-motor-manager"
+    },
+    {
+      "key": "teamId",
+      "value": "SG-MOTOR"
+    },
+    {
+      "key": "claimId",
+      "value": ""
+    },
+    {
+      "key": "claimNumber",
+      "value": ""
+    },
+    {
+      "key": "requestId",
+      "value": ""
+    },
+    {
+      "key": "rejectClaimId",
+      "value": ""
+    },
+    {
+      "key": "openClaimId",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "0. Health",
+      "item": [
+        {
+          "name": "Health check",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('UP', () => pm.expect(pm.response.json().status).to.eql('UP'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/actuator/health",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "actuator",
+                "health"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "1. Happy path: report -> assess -> settle",
+      "item": [
+        {
+          "name": "1. Claimant - report a claim",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 201\", () => pm.response.to.have.status(201));",
+                  "const c = pm.response.json();",
+                  "pm.collectionVariables.set('claimId', c.id);",
+                  "pm.collectionVariables.set('claimNumber', c.claimNumber);",
+                  "pm.test('status is SUBMITTED', () => pm.expect(c.status).to.eql('SUBMITTED'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{claimantId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "CLAIMANT"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims"
+              ]
+            },
+            "description": "Creates the claim, routes it to the SG-MOTOR team queue. Saves claimId for the next requests.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"policyNumber\": \"POL-SG-2026-0042\",\n  \"market\": \"SG\",\n  \"lineOfBusiness\": \"MOTOR\",\n  \"incidentDate\": \"2026-12-01\",\n  \"incidentDescription\": \"Rear-ended at a junction on Orchard Road\",\n  \"incidentDetails\": {\n    \"vehicleReg\": \"SGX1234A\",\n    \"thirdPartyInvolved\": true\n  },\n  \"currency\": \"SGD\",\n  \"claimant\": {\n    \"name\": \"Tan Wei\",\n    \"email\": \"tan.wei@example.com\",\n    \"phone\": \"+65 9123 4567\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "2. Claimant - my claims",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test('contains the new claim', () => pm.expect(pm.response.json().map(c => c.id)).to.include(pm.collectionVariables.get('claimId')));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{claimantId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "CLAIMANT"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims/mine",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims",
+                "mine"
+              ]
+            }
+          }
+        },
+        {
+          "name": "3. Handler - team queue (unassigned, oldest first)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test('queue contains the claim', () => pm.expect(pm.response.json().content.map(c => c.id)).to.include(pm.collectionVariables.get('claimId')));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{handlerId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "HANDLER"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/handler/queue?page=0&size=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "handler",
+                "queue"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "0"
+                },
+                {
+                  "key": "size",
+                  "value": "20"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "4. Handler - pick up the claim",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test('now IN_REVIEW', () => pm.expect(pm.response.json().status).to.eql('IN_REVIEW'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{handlerId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "HANDLER"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims/{{claimId}}/assign",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims",
+                "{{claimId}}",
+                "assign"
+              ]
+            }
+          }
+        },
+        {
+          "name": "5. Handler 2 - pick up the same claim (409)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 409\", () => pm.response.to.have.status(409));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{handler2Id}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "HANDLER"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims/{{claimId}}/assign",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims",
+                "{{claimId}}",
+                "assign"
+              ]
+            },
+            "description": "Only one handler can own a claim."
+          }
+        },
+        {
+          "name": "6. Handler - set reserve (estimated liability)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{handlerId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "HANDLER"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims/{{claimId}}/reserve",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims",
+                "{{claimId}}",
+                "reserve"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 5000,\n  \"reason\": \"Workshop estimate\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "7. Handler - request information from claimant",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 201\", () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('requestId', pm.response.json().id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{handlerId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "HANDLER"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims/{{claimId}}/information-requests",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims",
+                "{{claimId}}",
+                "information-requests"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"Please provide the police report number\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "8. Handler - settle while awaiting info (409)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 409\", () => pm.response.to.have.status(409));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{handlerId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "HANDLER"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims/{{claimId}}/settle",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims",
+                "{{claimId}}",
+                "settle"
+              ]
+            },
+            "description": "State machine blocks a decision while the claim is AWAITING_INFORMATION.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 4200,\n  \"note\": \"too early\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "9. Handler - my open claims",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{handlerId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "HANDLER"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/handler/claims",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "handler",
+                "claims"
+              ]
+            }
+          }
+        },
+        {
+          "name": "10. Manager - team workload",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{managerId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "MANAGER"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/teams/{{teamId}}/workload",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "teams",
+                "{{teamId}}",
+                "workload"
+              ]
+            }
+          }
+        },
+        {
+          "name": "11. Manager - exposure by market (reserve counted)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{managerId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "MANAGER"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/exposure?groupBy=market",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "exposure"
+              ],
+              "query": [
+                {
+                  "key": "groupBy",
+                  "value": "market"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "12. Claimant - answer the information request",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test('back to IN_REVIEW', () => pm.expect(pm.response.json().status).to.eql('IN_REVIEW'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{claimantId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "CLAIMANT"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims/{{claimId}}/information-requests/{{requestId}}/response",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims",
+                "{{claimId}}",
+                "information-requests",
+                "{{requestId}}",
+                "response"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"response\": \"Police report PR-2026-889\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "13. Handler - settle the claim (decision)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test('SETTLED', () => pm.expect(pm.response.json().status).to.eql('SETTLED'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{handlerId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "HANDLER"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims/{{claimId}}/settle",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims",
+                "{{claimId}}",
+                "settle"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 4200,\n  \"note\": \"Repair invoice verified\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "14. Claimant - track claim (decision + timeline, no reserve)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "const c = pm.response.json();",
+                  "pm.test('decision is SETTLED', () => pm.expect(c.decision.outcome).to.eql('SETTLED'));",
+                  "pm.test('reserve hidden from claimant', () => pm.expect(c).to.not.have.property('currentReserve'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{claimantId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "CLAIMANT"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims/{{claimId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims",
+                "{{claimId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "15. Handler - view claim (staff view incl. reserve)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test('staff see reserve', () => pm.expect(pm.response.json()).to.have.property('currentReserve'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{handlerId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "HANDLER"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims/{{claimId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims",
+                "{{claimId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "16. Manager - team performance (last 30 days)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{managerId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "MANAGER"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/teams/{{teamId}}/performance",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "teams",
+                "{{teamId}}",
+                "performance"
+              ]
+            }
+          }
+        },
+        {
+          "name": "17. Manager - exposure by team",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{managerId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "MANAGER"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/exposure?groupBy=team",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "exposure"
+              ],
+              "query": [
+                {
+                  "key": "groupBy",
+                  "value": "team"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "18. Manager - exposure by line of business",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{managerId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "MANAGER"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/exposure?groupBy=lineOfBusiness",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "exposure"
+              ],
+              "query": [
+                {
+                  "key": "groupBy",
+                  "value": "lineOfBusiness"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Rejection path",
+      "item": [
+        {
+          "name": "1. Claimant - report a property claim (AU)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 201\", () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('rejectClaimId', pm.response.json().id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{claimantId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "CLAIMANT"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"policyNumber\": \"POL-AU-7781\",\n  \"market\": \"AU\",\n  \"lineOfBusiness\": \"PROPERTY\",\n  \"incidentDate\": \"2026-11-28\",\n  \"incidentDescription\": \"Storm damage to roof\",\n  \"incidentDetails\": {\n    \"address\": \"12 Example St, Sydney\",\n    \"peril\": \"STORM\"\n  },\n  \"currency\": \"AUD\",\n  \"claimant\": {\n    \"name\": \"Tan Wei\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "2. AU handler - pick up",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{auHandlerId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "HANDLER"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims/{{rejectClaimId}}/assign",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims",
+                "{{rejectClaimId}}",
+                "assign"
+              ]
+            }
+          }
+        },
+        {
+          "name": "3. AU handler - reject without reason (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 400\", () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{auHandlerId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "HANDLER"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims/{{rejectClaimId}}/reject",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims",
+                "{{rejectClaimId}}",
+                "reject"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "4. AU handler - reject with reason",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test('REJECTED', () => pm.expect(pm.response.json().status).to.eql('REJECTED'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{auHandlerId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "HANDLER"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims/{{rejectClaimId}}/reject",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims",
+                "{{rejectClaimId}}",
+                "reject"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Damage pre-dates policy start date\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "5. Claimant - sees rejection reason",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test('decision has reason', () => pm.expect(pm.response.json().decision.reason).to.include('pre-dates'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{claimantId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "CLAIMANT"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims/{{rejectClaimId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims",
+                "{{rejectClaimId}}"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Error cases",
+      "item": [
+        {
+          "name": "Missing identity headers (401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 401\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims/mine",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims",
+                "mine"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Unsupported market (422)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 422\", () => pm.response.to.have.status(422));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{claimantId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "CLAIMANT"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"policyNumber\": \"POL-SG-2026-0042\",\n  \"market\": \"XX\",\n  \"lineOfBusiness\": \"MOTOR\",\n  \"incidentDate\": \"2026-12-01\",\n  \"incidentDescription\": \"Rear-ended at a junction on Orchard Road\",\n  \"incidentDetails\": {\n    \"vehicleReg\": \"SGX1234A\",\n    \"thirdPartyInvolved\": true\n  },\n  \"currency\": \"SGD\",\n  \"claimant\": {\n    \"name\": \"Tan Wei\",\n    \"email\": \"tan.wei@example.com\",\n    \"phone\": \"+65 9123 4567\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Invalid body: future incident date, bad currency (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 400\", () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{claimantId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "CLAIMANT"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"policyNumber\": \"POL-SG-2026-0042\",\n  \"market\": \"SG\",\n  \"lineOfBusiness\": \"MOTOR\",\n  \"incidentDate\": \"2099-01-01\",\n  \"incidentDescription\": \"Rear-ended at a junction on Orchard Road\",\n  \"incidentDetails\": {\n    \"vehicleReg\": \"SGX1234A\",\n    \"thirdPartyInvolved\": true\n  },\n  \"currency\": \"sgd\",\n  \"claimant\": {\n    \"name\": \"Tan Wei\",\n    \"email\": \"tan.wei@example.com\",\n    \"phone\": \"+65 9123 4567\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Another claimant's claim (404)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 404\", () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{otherClaimantId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "CLAIMANT"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims/{{claimId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims",
+                "{{claimId}}"
+              ]
+            },
+            "description": "404 rather than 403 so claimants cannot probe which claim ids exist."
+          }
+        },
+        {
+          "name": "Act on a decided claim (409)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 409\", () => pm.response.to.have.status(409));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{auHandlerId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "HANDLER"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims/{{rejectClaimId}}/assign",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims",
+                "{{rejectClaimId}}",
+                "assign"
+              ]
+            },
+            "description": "The AU claim is already REJECTED, so any further pick-up is refused by the state machine."
+          }
+        },
+        {
+          "name": "Setup: report another SG claim",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 201\", () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('openClaimId', pm.response.json().id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{claimantId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "CLAIMANT"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"policyNumber\": \"POL-SG-2026-0042\",\n  \"market\": \"SG\",\n  \"lineOfBusiness\": \"MOTOR\",\n  \"incidentDate\": \"2026-12-01\",\n  \"incidentDescription\": \"Rear-ended at a junction on Orchard Road\",\n  \"incidentDetails\": {\n    \"vehicleReg\": \"SGX1234A\",\n    \"thirdPartyInvolved\": true\n  },\n  \"currency\": \"SGD\",\n  \"claimant\": {\n    \"name\": \"Tan Wei\",\n    \"email\": \"tan.wei@example.com\",\n    \"phone\": \"+65 9123 4567\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Handler from another team picks up (403)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 403\", () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{auHandlerId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "HANDLER"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims/{{openClaimId}}/assign",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims",
+                "{{openClaimId}}",
+                "assign"
+              ]
+            },
+            "description": "AU property handler cannot take an SG motor claim."
+          }
+        },
+        {
+          "name": "Claimant calls a handler endpoint (403)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 403\", () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{claimantId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "CLAIMANT"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/handler/queue",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "handler",
+                "queue"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Manager reads another team's workload (403)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 403\", () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{managerId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "MANAGER"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/teams/AU-PROPERTY/workload",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "teams",
+                "AU-PROPERTY",
+                "workload"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Exposure with unknown groupBy (422)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 422\", () => pm.response.to.have.status(422));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{managerId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "MANAGER"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/exposure?groupBy=policy",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "exposure"
+              ],
+              "query": [
+                {
+                  "key": "groupBy",
+                  "value": "policy"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Claim not found (404)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 404\", () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{handlerId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "HANDLER"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims/00000000-0000-0000-0000-000000000000",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims",
+                "00000000-0000-0000-0000-000000000000"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

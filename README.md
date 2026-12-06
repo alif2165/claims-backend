@@ -38,6 +38,11 @@ docker compose logs app | grep NOTIFY      # claimant notifications produced fro
 
 It walks the core flow: claimant reports → handler picks up (and a second handler is refused) → reserve + information request → claimant answers → settle → claimant sees the decision → manager sees workload, performance and exposure.
 
+### Postman and checking the data
+
+- Postman collection: [`postman/claims-backend.postman_collection.json`](postman/claims-backend.postman_collection.json) (35 requests, run in order with the Collection Runner)
+- How to inspect Postgres and Kafka: [docs/VERIFY.md](docs/VERIFY.md)
+
 ### Run the app from your IDE instead
 
 ```bash
