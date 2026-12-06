@@ -16,22 +16,33 @@ The core flow I optimised for: **claimant reports → handler assesses → decis
 
 ## 2. Service boundaries: modular monolith
 
-One deployable Spring Boot app with four modules (packages):
+One deployable Spring Boot app (`claims-backend`) made of four modules. Each module is a top-level Java package and owns one responsibility:
+
+| Module | Package | Responsibility | Talks to |
+|---|---|---|---|
+| **Claims Management** | `claims` | Owns the claim lifecycle: intake, assignment, information requests, reserves, settle/reject. Holds the Claim aggregate and state machine, exposes claimant and handler REST APIs, publishes claim events. | PostgreSQL (read/write, one transaction per command); Kafka (publisher) |
+| **Workload & Exposure Reporting** | `workload` | Manager read side: team workload, handler performance, outstanding liability exposure. | PostgreSQL (read-only SQL over the claims tables) |
+| **Claimant Notifications** | `notifications` | Turns claim events into messages for the claimant (received, information needed, settled, rejected). | Kafka (consumer group `notifications`) |
+| **Reference Data** | `reference` | Teams, staff and the configured markets; used for routing claims and checking who may act. | PostgreSQL (seeded by Flyway) |
+
+Shared plumbing (identity headers, error mapping, clock, OpenAPI) lives in `common` and is not a business module.
 
 ```mermaid
 flowchart LR
-    subgraph app[claims-backend]
-        claims[claims\naggregate, lifecycle, REST]
-        workload[workload\nmanager read side]
-        notifications[notifications\nclaimant messages]
-        reference[reference\nteams, staff, markets]
+    subgraph app["claims-backend (one deployable)"]
+        claims["Claims Management<br/>(claims)<br/>lifecycle, REST API"]
+        workload["Workload & Exposure Reporting<br/>(workload)<br/>manager views"]
+        notifications["Claimant Notifications<br/>(notifications)<br/>claimant messages"]
+        reference["Reference Data<br/>(reference)<br/>teams, staff, markets"]
     end
-    pg[(PostgreSQL)]
-    kafka[[Kafka\nclaims.claim-events]]
-    claims -- JPA, one transaction --> pg
-    workload -- read-only SQL --> pg
-    claims -- events after commit --> kafka
-    kafka -- consumer group notifications --> notifications
+    pg[("PostgreSQL")]
+    kafka[["Kafka topic<br/>claims.claim-events"]]
+    claims -- "JPA, one transaction" --> pg
+    claims -- "routing, permissions" --> reference
+    reference --> pg
+    workload -- "read-only SQL" --> pg
+    claims -- "events after commit" --> kafka
+    kafka -- "consumer group: notifications" --> notifications
 ```
 
 **Why not microservices** (challenged twice during the sprint, see journal):
@@ -39,7 +50,7 @@ flowchart LR
 - Microservices add network calls, which is where cascading failure starts. Circuit breakers (Resilience4j) are the right mitigation once there are services, but they fail fast rather than make the call succeed, and a monolith has no remote calls to protect.
 - One developer, 3 hours: every extra service costs a build, DB, contract and tests that would come out of domain logic.
 
-**Why still modular:** `notifications` only reads the JSON on the topic, never the claims module's classes or tables, so it can be lifted into its own service unchanged. **Scaling path:** extract notifications (and later workload) as services, add circuit breakers on any synchronous calls between them, run on Kubernetes.
+**Why still modular:** Claimant Notifications only reads the JSON on the topic, never Claims Management's classes or tables, so it can be lifted into its own service unchanged. **Scaling path:** extract Claimant Notifications (and later Workload & Exposure Reporting) as services, add circuit breakers on any synchronous calls between them, run on Kubernetes.
 
 ## 3. Data model
 
@@ -93,11 +104,11 @@ I proposed a separate APPROVED state before SETTLED; the decision was to settle 
 |---|---|
 | All claimant, handler and manager commands and queries | `claims.claim-events`, key = claim id, 3 partitions |
 | | 7 event types: ClaimReported, ClaimAssigned, InformationRequested, InformationProvided, ReserveChanged, ClaimSettled, ClaimRejected |
-| | Consumer: `notifications` (claimant messages); dedupes on eventId |
+| | Consumer: Claimant Notifications (group `notifications`); dedupes on eventId |
 
 - **Publish after commit** (`@TransactionalEventListener(AFTER_COMMIT)`): consumers never see an event for a rolled-back change. **Accepted gap:** a crash between commit and send loses the event. Fix: transactional outbox.
 - Producer `acks=all` + idempotence. Per-claim ordering via the key (asserted in the integration test).
-- With workload served by SQL (below), Kafka currently has one consumer. Its value is as the integration point: reporting, fraud or payments can subscribe without changing `claims`.
+- With workload served by SQL (below), Kafka currently has one consumer. Its value is as the integration point: reporting, fraud or payments can subscribe without changing Claims Management.
 
 ## 6. Read/write profile
 
@@ -135,7 +146,7 @@ I proposed a separate APPROVED state before SETTLED; the decision was to settle 
 2. **Real auth** (OAuth2/JWT resource server) replacing the header resolver.
 3. **Authority limits + APPROVED state**: settlements above a handler's limit need a manager.
 4. **SLA timers**: escalate unassigned claims, nudge or auto-close unanswered information requests.
-5. **Workload projection from Kafka** (or a read replica) so dashboards stop touching the write DB; then extract `notifications`/`workload` as services with circuit breakers, on Kubernetes.
+5. **Workload projection from Kafka** (or a read replica) so dashboards stop touching the write DB; then extract Claimant Notifications and Workload & Exposure Reporting as services with circuit breakers, on Kubernetes.
 6. DLQ + retry policy on consumers; persistent dedupe store.
 7. Upgrade to Spring Boot 4.x (3.5's open-source support ended June 2026).
 
