@@ -1,9 +1,11 @@
 # Claims Backend
 
-Backend for reporting, assessing and deciding motor and property claims across six APAC markets.
+Backend for reporting, assessing and deciding motor and property claims across six APAC regions.
+One codebase, **deployed once per region**: each deployment sets `CLAIMS_REGION` (e.g. `SG`, `MY`) and has its own database and Kafka.
 Java 21 · Spring Boot 3.5 · PostgreSQL 16 · Kafka (KRaft) · modular monolith.
 
 - **Architecture, decisions and trade-offs:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- **Sequence diagrams of every flow:** [docs/SEQUENCE_DIAGRAMS.md](docs/SEQUENCE_DIAGRAMS.md)
 - **AI working journal:** [docs/AI_JOURNAL.md](docs/AI_JOURNAL.md)
 - Planning notes: [Phase 1](docs/phase1-architecture.md) · [Phase 2](docs/phase2-implementation-plan.md)
 
@@ -15,7 +17,10 @@ Prerequisite: Docker (Desktop) running.
 docker compose up --build
 ```
 
-This starts Postgres, Kafka and the app. The first build downloads Maven dependencies inside the build image, so it takes a few minutes.
+This starts Postgres, Kafka and the app as the **SG** region (the default). For another region:
+`CLAIMS_REGION=MY docker compose up --build`. The app logs `CLAIMS REGION=SG currency=SGD` on startup, and `GET /actuator/info` returns the region.
+
+The first build downloads Maven dependencies inside the build image, so it takes a few minutes.
 
 | What | Where |
 |---|---|
@@ -48,7 +53,7 @@ It walks the core flow: claimant reports → handler picks up (and a second hand
 
 ```bash
 docker compose up -d postgres kafka
-./mvnw spring-boot:run          # connects to localhost:5433 and localhost:9092 by default
+CLAIMS_REGION=SG ./mvnw spring-boot:run   # region is required; connects to localhost:5433 and localhost:9092
 ```
 
 ## Identity (stubbed)
@@ -61,13 +66,13 @@ Authentication is out of scope. Every call carries two headers, and role checks 
 | Handler | `HANDLER` | `sg-motor-handler-1`, `sg-motor-handler-2` |
 | Manager | `MANAGER` | `sg-motor-manager` |
 
-Seeded teams: one per market × line of business, ids like `SG-MOTOR`, `AU-PROPERTY`. Staff ids follow `<team-id lowercase>-handler-1|2` and `<team-id lowercase>-manager`. Markets are configured in `application.yml` (`claims.markets`); the current six codes are placeholders.
+Seeded teams: one per region × line of business, ids like `SG-MOTOR`, `SG-PROPERTY`. Staff ids follow `<team-id lowercase>-handler-1|2` and `<team-id lowercase>-manager`. Staff can only use the deployment of their own region (`hk-motor-handler-1` gets 403 on an SG deployment). Supported regions and their currencies are in `application.yml` (`claims.region-currencies`); the six codes are placeholders.
 
 ## API
 
 | Who | Endpoint | Purpose |
 |---|---|---|
-| Claimant | `POST /api/claims` | Report an incident (routed to the team for its market + line of business) |
+| Claimant | `POST /api/claims` | Report an incident. No market/currency in the body: the deployment's region decides both; routed to that region's team for the line of business |
 | Claimant | `GET /api/claims/mine` | My claims |
 | Claimant / staff | `GET /api/claims/{id}` | Status, timeline, information requests, decision |
 | Claimant | `POST /api/claims/{id}/information-requests/{reqId}/response` | Answer a request |
@@ -80,7 +85,7 @@ Seeded teams: one per market × line of business, ids like `SG-MOTOR`, `AU-PROPE
 | Handler | `POST /api/claims/{id}/reject` | Decision: reject with a reason |
 | Manager | `GET /api/teams/{teamId}/workload` | Claims by status, unassigned, per-handler load |
 | Manager | `GET /api/teams/{teamId}/performance?from&to` | Decisions and cycle times per handler |
-| Manager | `GET /api/exposure?groupBy=market\|lineOfBusiness\|team` | Outstanding liability (sum of open reserves) |
+| Manager | `GET /api/exposure?groupBy=lineOfBusiness\|team\|market` | Outstanding liability in this region (sum of open reserves) |
 
 Errors are RFC 7807 `application/problem+json`: 400 validation, 401 missing identity, 403 not allowed, 404 not found, 409 invalid state or concurrent update, 422 business rule.
 
@@ -101,7 +106,7 @@ Kafka: every state change is published to `claims.claim-events` (key = claim id)
 ```
 src/main/java/com/chubb/apac/claims/
 ├── common/         identity headers, errors (problem+json), clock, OpenAPI
-├── reference/      teams, staff, markets config
+├── reference/      teams, staff, region config (CLAIMS_REGION)
 ├── claims/         domain (aggregate + state machine), application services, REST API, events, persistence
 ├── workload/       manager read side: workload, performance, exposure (SQL)
 └── notifications/  Kafka consumer → claimant messages

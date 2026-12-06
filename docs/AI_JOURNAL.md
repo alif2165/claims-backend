@@ -83,3 +83,15 @@
 **AI Suggested:** Publish Postgres on host port 5433 by default and make all host ports overridable (`POSTGRES_HOST_PORT`, `KAFKA_HOST_PORT`, `APP_HOST_PORT`); the containers talk on the internal network so the app is unaffected; IDE default URL moved to 5433. Verified with another Postgres holding 5432. Postman v2.1 collection (35 requests: health, happy path, rejection path, error cases) with status tests and chained ids, run against the live app (35/35). `docs/VERIFY.md` with psql queries, GUI connection details, Kafka topic/consumer/lag commands and the NOTIFY log check, each command run against the live stack.
 **I accepted / challenged / overrode:** _Pending your review_
 **Reasoning:** _Pending_
+
+### AI Journal Entry – 2026-12-06 · Multi-region: one codebase, deployed per region
+**Asked:** How are we handling multiple markets/regions? Then: I want generic code, but separate infrastructure for every region; the app gets a region property at startup (e.g. MY) and wherever we deploy, we set the region.
+**AI Suggested:** (First explained the shared-deployment design and its gaps, incl. data residency.) Then implemented: required `CLAIMS_REGION` with a region→currency catalogue, startup fails if missing/unknown; report request no longer takes market/currency (stamped from the region); `StaffDirectory` rejects staff from other regions (403); claim lookups, "my claims" and exposure filtered to the region; `region` added to the Kafka envelope for a future group-level consumer; startup log + `/actuator/info`. Kept the V2 seed (all regions' teams in every DB) to avoid editing an applied migration; flagged region-parameterised seed as next step. Verified SG and MY deployments, 43 tests, Postman 35/35.
+**I accepted / challenged / overrode:** Overrode the single shared deployment: one codebase, separate infrastructure per region, region set at startup.
+**Reasoning:** _Ali to add._
+
+### AI Journal Entry – 2026-12-06 · Sequence diagrams
+**Asked:** Create a system sequence diagram of all the flows.
+**AI Suggested:** `docs/SEQUENCE_DIAGRAMS.md`: an overview system sequence diagram (actors vs system as a black box) plus detailed diagrams per flow: report, queue + concurrent pick-up, information round trip, reserve, settle, reject, claimant tracking, manager views, refused action (rollback, no event), startup region check. All Mermaid blocks parse.
+**I accepted / challenged / overrode:** _Pending your review_
+**Reasoning:** _Pending_

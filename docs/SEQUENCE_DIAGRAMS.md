@@ -1,0 +1,394 @@
+# Sequence Diagrams
+
+All flows of the claims backend, as implemented. Diagrams are Mermaid (render on GitHub and in most IDEs).
+Every request carries `X-Actor-Id` / `X-Actor-Role`; the deployment serves one region (`CLAIMS_REGION`, SG in these examples).
+
+Participants used below:
+
+| Participant | Code |
+|---|---|
+| API | `ClaimantController`, `HandlerController`, `WorkloadController` (+ `ActorArgumentResolver`, `ApiExceptionHandler`) |
+| Command / Query service | `ClaimCommandService`, `ClaimQueryService`, `WorkloadQueryService` |
+| StaffDirectory | role + staff id + same-region check |
+| Claim | the aggregate: state machine, guards, history, reserve, events |
+| Publisher | `KafkaClaimEventPublisher` (`@TransactionalEventListener(AFTER_COMMIT)`) |
+| Notifications | `ClaimNotificationListener` → `NotificationSender` |
+
+---
+
+## 0. System sequence diagram (overview)
+
+The system as a black box: what each actor sends and gets back across the whole lifecycle.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor C as Claimant
+    actor H as Handler
+    actor M as Manager
+    participant S as Claims Backend (region SG)
+
+    C->>S: POST /api/claims (report incident)
+    S-->>C: 201 claim number, SUBMITTED
+    S--)C: notification "We have received your claim"
+    H->>S: GET /api/handler/queue
+    S-->>H: unassigned claims for my team, oldest first
+    H->>S: POST /api/claims/{id}/assign
+    S-->>H: 200 IN_REVIEW (409 if someone else took it)
+    H->>S: PUT /api/claims/{id}/reserve
+    S-->>H: 200 (reserve = estimated liability)
+    H->>S: POST /api/claims/{id}/information-requests
+    S-->>H: 201 request, AWAITING_INFORMATION
+    S--)C: notification "We need more information: ..."
+    C->>S: POST .../information-requests/{reqId}/response
+    S-->>C: 200 IN_REVIEW
+    alt settle
+        H->>S: POST /api/claims/{id}/settle
+        S-->>H: 200 SETTLED
+        S--)C: notification "settled for 4200 SGD"
+    else reject
+        H->>S: POST /api/claims/{id}/reject
+        S-->>H: 200 REJECTED
+        S--)C: notification "not approved. Reason: ..."
+    end
+    C->>S: GET /api/claims/{id}
+    S-->>C: status, timeline, decision (no reserve)
+    M->>S: GET /api/teams/{teamId}/workload | performance
+    S-->>M: counts by status, per-handler load, cycle times
+    M->>S: GET /api/exposure?groupBy=team
+    S-->>M: open claims and outstanding reserve per group
+```
+
+---
+
+## 1. Report a claim (claimant)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor C as Claimant
+    participant API as ClaimantController
+    participant Cmd as ClaimCommandService
+    participant Teams as TeamRepository
+    participant Claim as Claim (aggregate)
+    participant DB as PostgreSQL
+    participant Pub as KafkaClaimEventPublisher
+    participant K as Kafka (claims.claim-events)
+    participant N as ClaimNotificationListener
+
+    C->>API: POST /api/claims {policyNumber, lineOfBusiness, incidentDate, description, details, claimant}
+    API->>API: resolve Actor from headers (401 if missing), validate body (400)
+    API->>Cmd: report(actor, request)
+    Note over Cmd: BEGIN transaction
+    Cmd->>Cmd: require role CLAIMANT (403)
+    Cmd->>Teams: findByMarketAndLineOfBusiness(CLAIMS_REGION, lob)
+    Teams-->>Cmd: team e.g. SG-MOTOR
+    Cmd->>DB: insert claimant (first report only)
+    Cmd->>DB: nextval(claim_number_seq)
+    Cmd->>Claim: Claim.report(CLM-SG-2026-000123, region, region currency, team, ...)
+    Claim->>Claim: status = SUBMITTED, add history row, registerEvent(ClaimReported)
+    Cmd->>DB: save claim + history
+    Note over Cmd,DB: COMMIT
+    Cmd-->>API: claim
+    API-->>C: 201 Created {id, claimNumber, status: SUBMITTED}
+    Note over Pub: AFTER_COMMIT
+    Pub->>K: send(key = claimId, ClaimReported JSON incl. region)
+    K-->>Pub: ack (partition, offset) → log "KAFKA PUBLISHED"
+    K->>N: ClaimReported (group "notifications")
+    N->>N: log "KAFKA CONSUMED", dedupe by eventId
+    N->>N: NotificationSender: "We have received your claim ..."
+```
+
+---
+
+## 2. Handler queue and pick-up (including concurrent pick-up)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor H1 as Handler 1
+    actor H2 as Handler 2
+    participant API as HandlerController
+    participant Staff as StaffDirectory
+    participant Q as ClaimQueryService
+    participant Cmd as ClaimCommandService
+    participant Claim as Claim (aggregate)
+    participant DB as PostgreSQL
+    participant K as Kafka
+
+    H1->>API: GET /api/handler/queue
+    API->>Q: queue(actor, page)
+    Q->>Staff: require(actor, HANDLER)
+    Staff-->>Q: staff member (403 if unknown or other region)
+    Q->>DB: claims WHERE team = my team AND status = SUBMITTED ORDER BY reported_at
+    DB-->>Q: page of claims
+    Q-->>H1: 200 queue (oldest first)
+
+    par both handlers click "pick up" at the same time
+        H1->>API: POST /api/claims/{id}/assign
+        API->>Cmd: assign(actor, id)
+        Cmd->>Staff: require(actor, HANDLER)
+        Cmd->>DB: load claim (version 0)
+        Cmd->>Claim: assignTo(handler1, team)
+        Claim->>Claim: same team? unassigned? SUBMITTED → IN_REVIEW, history, registerEvent(ClaimAssigned)
+        Cmd->>DB: UPDATE claim ... WHERE version = 0 → version 1
+        Note over Cmd,DB: COMMIT
+        API-->>H1: 200 IN_REVIEW
+    and
+        H2->>API: POST /api/claims/{id}/assign
+        API->>Cmd: assign(actor, id)
+        Cmd->>DB: load claim (version 0, or already IN_REVIEW)
+        Cmd->>Claim: assignTo(handler2, team)
+        alt claim already assigned when loaded
+            Claim-->>Cmd: InvalidTransitionException
+        else loaded before handler 1 committed
+            Cmd->>DB: UPDATE ... WHERE version = 0 → 0 rows
+            DB-->>Cmd: OptimisticLockingFailure
+        end
+        Note over Cmd,DB: ROLLBACK (no event)
+        API-->>H2: 409 Conflict (problem+json)
+    end
+    Note over K: only Handler 1's ClaimAssigned is published (after commit)
+```
+
+---
+
+## 3. Request information and claimant response
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor H as Handler (assigned)
+    actor C as Claimant (owner)
+    participant API as API
+    participant Cmd as ClaimCommandService
+    participant Claim as Claim (aggregate)
+    participant DB as PostgreSQL
+    participant K as Kafka
+    participant N as Notifications
+
+    H->>API: POST /api/claims/{id}/information-requests {question}
+    API->>Cmd: requestInformation(actor, id, question)
+    Cmd->>Claim: requestInformation(handler, question)
+    Claim->>Claim: assigned handler? IN_REVIEW → AWAITING_INFORMATION<br/>new InformationRequest (OPEN), history, registerEvent(InformationRequested)
+    Cmd->>DB: save (COMMIT)
+    API-->>H: 201 {requestId, question, status: OPEN}
+    K-->>N: InformationRequested
+    N--)C: "We need more information on claim ...: <question>"
+
+    C->>API: POST /api/claims/{id}/information-requests/{reqId}/response {response}
+    API->>Cmd: provideInformation(actor, id, reqId, response)
+    Cmd->>Claim: provideInformation(claimant, reqId, response)
+    Claim->>Claim: owner? request OPEN? AWAITING_INFORMATION → IN_REVIEW<br/>request ANSWERED, history, registerEvent(InformationProvided)
+    Cmd->>DB: save (COMMIT)
+    API-->>C: 200 {status: IN_REVIEW}
+    Note over K: InformationProvided published (internal, no notification)
+```
+
+---
+
+## 4. Set reserve (estimated liability)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor H as Handler (assigned)
+    participant API as HandlerController
+    participant Cmd as ClaimCommandService
+    participant Claim as Claim (aggregate)
+    participant DB as PostgreSQL
+    participant K as Kafka
+
+    H->>API: PUT /api/claims/{id}/reserve {amount: 5000, reason}
+    API->>Cmd: setReserve(actor, id, amount, reason)
+    Cmd->>Claim: setReserve(handler, 5000, reason)
+    Claim->>Claim: assigned handler? not SETTLED/REJECTED? amount ≥ 0?
+    Claim->>Claim: ReserveMovement 0 → 5000, current_reserve = 5000, registerEvent(ReserveChanged)
+    Cmd->>DB: save (COMMIT)
+    API-->>H: 200
+    Note over K: ReserveChanged published (internal, no status change, no notification)
+```
+
+---
+
+## 5. Decision: settle
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor H as Handler (assigned)
+    actor C as Claimant
+    participant API as HandlerController
+    participant Cmd as ClaimCommandService
+    participant Claim as Claim (aggregate)
+    participant DB as PostgreSQL
+    participant Pub as Publisher
+    participant K as Kafka
+    participant N as Notifications
+
+    H->>API: POST /api/claims/{id}/settle {amount: 4200, note}
+    API->>Cmd: settle(actor, id, 4200, note)
+    Cmd->>Claim: settle(handler, 4200, note)
+    Claim->>Claim: assigned handler? amount > 0? IN_REVIEW → SETTLED (409 if AWAITING_INFORMATION)
+    Claim->>Claim: settled_amount, decided_at, history
+    Claim->>Claim: release reserve 5000 → 0 (ReserveMovement), registerEvent(ReserveChanged)
+    Claim->>Claim: registerEvent(ClaimSettled)
+    Cmd->>DB: save (COMMIT)
+    API-->>H: 200 {status: SETTLED}
+    Pub->>K: ReserveChanged, then ClaimSettled (same key → same partition, in order)
+    K-->>N: ClaimSettled
+    N--)C: "Your claim ... has been settled for 4200 SGD."
+```
+
+---
+
+## 6. Decision: reject
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor H as Handler (assigned)
+    actor C as Claimant
+    participant API as HandlerController
+    participant Cmd as ClaimCommandService
+    participant Claim as Claim (aggregate)
+    participant DB as PostgreSQL
+    participant K as Kafka
+    participant N as Notifications
+
+    H->>API: POST /api/claims/{id}/reject {reason}
+    alt reason blank
+        API-->>H: 400 (validation)
+    else reason given
+        API->>Cmd: reject(actor, id, reason)
+        Cmd->>Claim: reject(handler, reason)
+        Claim->>Claim: IN_REVIEW → REJECTED, decision_reason, decided_at, history
+        Claim->>Claim: release reserve if any (ReserveChanged), registerEvent(ClaimRejected)
+        Cmd->>DB: save (COMMIT)
+        API-->>H: 200 {status: REJECTED}
+        K-->>N: ClaimRejected
+        N--)C: "Your claim ... was not approved. Reason: ..."
+    end
+```
+
+---
+
+## 7. Claimant tracks a claim
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor C as Claimant
+    participant API as ClaimantController
+    participant Q as ClaimQueryService
+    participant DB as PostgreSQL
+
+    C->>API: GET /api/claims/{id}
+    API->>Q: getClaim(actor, id)
+    Q->>DB: claim by id AND market = CLAIMS_REGION (+ history, info requests)
+    alt not found, or claimant is not the owner
+        Q-->>API: NotFound
+        API-->>C: 404 (not 403, so ids can't be probed)
+    else owner
+        Q->>Q: ClaimDetail, claimant view: hide reserve, team, handler
+        API-->>C: 200 {status, timeline, informationRequests, decision}
+    end
+    C->>API: GET /api/claims/mine
+    API->>Q: claimsOfClaimant(actor)
+    Q->>DB: claims WHERE claimant = me AND market = region ORDER BY reported_at DESC
+    API-->>C: 200 list
+```
+
+---
+
+## 8. Manager: workload, performance, exposure
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor M as Manager
+    participant API as WorkloadController
+    participant W as WorkloadQueryService
+    participant Staff as StaffDirectory
+    participant DB as PostgreSQL
+
+    M->>API: GET /api/teams/{teamId}/workload
+    API->>W: teamWorkload(actor, teamId)
+    W->>Staff: require(actor, MANAGER) — same region
+    W->>W: manager's team == teamId? (403 otherwise)
+    W->>DB: count by status, oldest SUBMITTED, open claims per handler
+    API-->>M: 200 {claimsByStatus, unassigned, oldestUnassignedReportedAt, handlers}
+
+    M->>API: GET /api/teams/{teamId}/performance?from&to
+    API->>W: teamPerformance(actor, teamId, from, to)
+    W->>DB: per handler: settled, rejected, avg hours report→decision, pick-up→decision
+    API-->>M: 200 {handlers: [...]}
+
+    M->>API: GET /api/exposure?groupBy=team
+    API->>W: exposure(actor, "team")
+    W->>W: groupBy in whitelist? (422 otherwise)
+    W->>DB: SUM(current_reserve), COUNT(*) WHERE status open AND market = region GROUP BY team, currency
+    API-->>M: 200 {lines: [{group, currency, openClaims, totalReserve, unreservedClaims}]}
+```
+
+---
+
+## 9. Refused action: nothing saved, no event
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor H as Handler
+    participant API as HandlerController
+    participant Cmd as ClaimCommandService
+    participant Claim as Claim (aggregate)
+    participant DB as PostgreSQL
+    participant Pub as Publisher
+    participant Err as ApiExceptionHandler
+
+    H->>API: POST /api/claims/{id}/settle (claim is AWAITING_INFORMATION)
+    API->>Cmd: settle(...)
+    Cmd->>Claim: settle(...)
+    Claim-->>Cmd: InvalidTransitionException("cannot move from AWAITING_INFORMATION to SETTLED")
+    Note over Cmd,DB: ROLLBACK: no rows written, registered events discarded
+    Note over Pub: AFTER_COMMIT never fires → nothing sent to Kafka
+    Cmd-->>Err: exception
+    Err-->>H: 409 application/problem+json {title: "Invalid claim state", detail}
+```
+
+| Exception | HTTP |
+|---|---|
+| missing / bad actor headers | 401 |
+| `ForbiddenException` (wrong role, other team, other region, not assigned handler) | 403 |
+| `NotFoundException` | 404 |
+| `InvalidTransitionException`, optimistic-lock conflict | 409 |
+| `BusinessRuleException` (e.g. future incident date, amount ≤ 0, bad groupBy) | 422 |
+| Bean validation on request body | 400 |
+
+---
+
+## 10. Startup: region check
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Ops as Deployment (env CLAIMS_REGION)
+    participant App as Spring Boot
+    participant Props as ClaimsProperties
+    participant FW as Flyway
+    participant DB as PostgreSQL
+    participant K as Kafka
+
+    Ops->>App: start with CLAIMS_REGION=MY
+    App->>Props: bind claims.region, claims.region-currencies
+    alt CLAIMS_REGION missing or not in catalogue
+        Props-->>App: IllegalArgumentException
+        App-->>Ops: startup fails: "CLAIMS_REGION is not set ..." / "Unknown region 'XX'"
+    else valid
+        App->>FW: migrate
+        FW->>DB: V1 schema, V2 reference data (if not applied)
+        App->>K: create topic claims.claim-events if missing (3 partitions)
+        App->>App: start Kafka listener (group "notifications")
+        App-->>Ops: log "CLAIMS REGION=MY currency=MYR", /actuator/info shows region MY
+    end
+```

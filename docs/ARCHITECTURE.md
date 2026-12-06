@@ -1,6 +1,6 @@
 # Architecture & Decisions
 
-Solution write-up for the claims backend take-home. Read with the [AI working journal](AI_JOURNAL.md), which records who decided what.
+Solution write-up for the claims backend take-home. Read with the [AI working journal](AI_JOURNAL.md), which records who decided what, and the [sequence diagrams](SEQUENCE_DIAGRAMS.md) for every flow.
 
 ## 1. Problem and how I decomposed it
 
@@ -23,7 +23,7 @@ One deployable Spring Boot app (`claims-backend`) made of four modules. Each mod
 | **Claims Management** | `claims` | Owns the claim lifecycle: intake, assignment, information requests, reserves, settle/reject. Holds the Claim aggregate and state machine, exposes claimant and handler REST APIs, publishes claim events. | PostgreSQL (read/write, one transaction per command); Kafka (publisher) |
 | **Workload & Exposure Reporting** | `workload` | Manager read side: team workload, handler performance, outstanding liability exposure. | PostgreSQL (read-only SQL over the claims tables) |
 | **Claimant Notifications** | `notifications` | Turns claim events into messages for the claimant (received, information needed, settled, rejected). | Kafka (consumer group `notifications`) |
-| **Reference Data** | `reference` | Teams, staff and the configured markets; used for routing claims and checking who may act. | PostgreSQL (seeded by Flyway) |
+| **Reference Data** | `reference` | Teams, staff and the region this deployment serves (`CLAIMS_REGION`); used for routing claims and checking who may act. | PostgreSQL (seeded by Flyway) |
 
 Shared plumbing (identity headers, error mapping, clock, OpenAPI) lives in `common` and is not a business module.
 
@@ -33,7 +33,7 @@ flowchart LR
         claims["Claims Management<br/>(claims)<br/>lifecycle, REST API"]
         workload["Workload & Exposure Reporting<br/>(workload)<br/>manager views"]
         notifications["Claimant Notifications<br/>(notifications)<br/>claimant messages"]
-        reference["Reference Data<br/>(reference)<br/>teams, staff, markets"]
+        reference["Reference Data<br/>(reference)<br/>teams, staff, region"]
     end
     pg[("PostgreSQL")]
     kafka[["Kafka topic<br/>claims.claim-events"]]
@@ -51,6 +51,47 @@ flowchart LR
 - One developer, 3 hours: every extra service costs a build, DB, contract and tests that would come out of domain logic.
 
 **Why still modular:** Claimant Notifications only reads the JSON on the topic, never Claims Management's classes or tables, so it can be lifted into its own service unchanged. **Scaling path:** extract Claimant Notifications (and later Workload & Exposure Reporting) as services, add circuit breakers on any synchronous calls between them, run on Kubernetes.
+
+## 2a. Multi-region: one codebase, deployed per region
+
+Each of the six regions runs its **own deployment** of the same build, with its own PostgreSQL and Kafka. The region is set at startup:
+
+```bash
+CLAIMS_REGION=MY java -jar claims-backend.jar     # or the env var on the region's container / Kubernetes deployment
+```
+
+```mermaid
+flowchart TB
+    build["Same build / image<br/>claims-backend"]
+    subgraph sg["Region SG"]
+        appSG["claims-backend<br/>CLAIMS_REGION=SG"] --- dbSG[("PostgreSQL SG")]
+        appSG --- kSG[["Kafka SG"]]
+    end
+    subgraph my["Region MY"]
+        appMY["claims-backend<br/>CLAIMS_REGION=MY"] --- dbMY[("PostgreSQL MY")]
+        appMY --- kMY[["Kafka MY"]]
+    end
+    subgraph more["AU, NZ, HK, TH ..."]
+        appX["claims-backend<br/>CLAIMS_REGION=.."]
+    end
+    build --> appSG
+    build --> appMY
+    build --> appX
+    kSG -. "events carry region" .-> group["Group-level consumer<br/>(future: cross-region exposure)"]
+    kMY -.-> group
+```
+
+| What the region decides | How |
+|---|---|
+| Market and currency of every claim | Stamped from `CLAIMS_REGION` and `claims.region-currencies`; the report request has no market/currency field, so a claim can't be filed into the wrong region |
+| Routing | Team = this region + line of business (`MY-PROPERTY`) |
+| Who may act | `StaffDirectory`: staff must belong to a team in this region, else 403 |
+| What is visible | Claim lookups, "my claims" and exposure are filtered to the region (defence in depth if a database is ever shared) |
+| Events | Kafka envelope carries `region`, so a group consumer can combine all regions |
+| Startup safety | App refuses to start if `CLAIMS_REGION` is missing or not in the catalogue |
+
+**Why:** data stays in-region (residency), a failure in one region can't affect another, and region-specific rules or release timing are possible later without forking the code.
+**Trade-offs:** six stacks to operate; group-wide reporting (e.g. total exposure across APAC) needs a central consumer of the regional event streams, which is not built yet. The seed migration still carries all regions' teams in every database (unused rows); a region-parameterised seed is the tidier next step.
 
 ## 3. Data model
 
@@ -122,9 +163,10 @@ I proposed a separate APPROVED state before SETTLED; the decision was to settle 
 ## 7. Assumptions
 
 - Identity is stubbed via `X-Actor-Id` / `X-Actor-Role`; roles and ownership are still enforced.
-- The six market codes (`AU, NZ, SG, HK, MY, TH`) are placeholders in config; each needs seeded teams.
-- One team per market + line of business; one handler per claim; claimants are created on first report.
-- One currency per claim; exposure is reported per currency (no FX).
+- The six region codes (`AU, NZ, SG, HK, MY, TH`) and their currencies are placeholders in config; each region needs seeded teams.
+- One team per region + line of business; one handler per claim; claimants are created on first report.
+- Claims are in the region's local currency (taken from config, not the request); no FX.
+- Staff belong to exactly one region and can only use that region's deployment.
 - Staff can view any claim; managers see their own team's workload/performance and portfolio-wide exposure.
 - A claim can only be rejected from IN_REVIEW (not while awaiting information).
 
@@ -148,13 +190,14 @@ I proposed a separate APPROVED state before SETTLED; the decision was to settle 
 4. **SLA timers**: escalate unassigned claims, nudge or auto-close unanswered information requests.
 5. **Workload projection from Kafka** (or a read replica) so dashboards stop touching the write DB; then extract Claimant Notifications and Workload & Exposure Reporting as services with circuit breakers, on Kubernetes.
 6. DLQ + retry policy on consumers; persistent dedupe store.
-7. Upgrade to Spring Boot 4.x (3.5's open-source support ended June 2026).
+7. **Group-level view across regions:** a central consumer of each region's events for APAC-wide exposure; region-parameterised seed data.
+8. Upgrade to Spring Boot 4.x (3.5's open-source support ended June 2026).
 
 ## 10. Tests
 
-42 tests (`./mvnw test`, needs Docker):
+43 tests (`./mvnw test`, needs Docker):
 - **Unit:** exhaustive transition matrix; aggregate rules.
-- **Integration (Testcontainers Postgres + Kafka):** full flow including the 7 events in order on the topic and the claimant notification; concurrent pick-up gives exactly one 200 and one 409; workload/exposure figures and team isolation.
+- **Integration (Testcontainers Postgres + Kafka, deployed as region SG):** full flow including the 7 events in order on the topic and the claimant notification; concurrent pick-up gives exactly one 200 and one 409; workload/exposure figures and team isolation; staff from another region get 403.
 - Not done: controller slice tests, contract tests, load tests.
 
 ## 11. How AI was used
