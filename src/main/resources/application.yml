@@ -23,11 +23,25 @@ management:
     web:
       exposure:
         include: health,info
+  info:
+    env:
+      enabled: true
+
+info:
+  region: ${claims.region}
 
 claims:
-  # ASSUMPTION: placeholder codes for the six APAC markets. Replace with the real list.
-  # A market must also have seeded teams (see V2__reference_data.sql) for claims to be routed.
-  markets: [AU, NZ, SG, HK, MY, TH]
+  # Which region this deployment serves. REQUIRED: set CLAIMS_REGION (e.g. SG, MY) wherever the app is deployed.
+  # Same build for every region; each region has its own database and Kafka.
+  region: ${CLAIMS_REGION}
+  # Supported regions and their claim currency. Region codes are placeholders (ASSUMPTION) for the six markets.
+  region-currencies:
+    AU: AUD
+    NZ: NZD
+    SG: SGD
+    HK: HKD
+    MY: MYR
+    TH: THB
   events-topic: claims.claim-events
 
 springdoc:

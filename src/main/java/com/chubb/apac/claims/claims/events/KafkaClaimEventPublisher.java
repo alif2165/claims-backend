@@ -25,28 +25,33 @@ public class KafkaClaimEventPublisher {
 
     private static final Logger log = LoggerFactory.getLogger(KafkaClaimEventPublisher.class);
 
-    /** Wire format. Consumers depend on this JSON shape, not on our Java classes. */
-    public record Envelope(UUID eventId, String eventType, UUID claimId, String claimNumber, Instant occurredAt,
-                           ClaimEvent payload) {
+    /**
+     * Wire format. Consumers depend on this JSON shape, not on our Java classes.
+     * `region` lets a group-level consumer aggregate events from all regional clusters.
+     */
+    public record Envelope(UUID eventId, String eventType, String region, UUID claimId, String claimNumber,
+                           Instant occurredAt, ClaimEvent payload) {
     }
 
     private final KafkaTemplate<String, String> kafka;
     private final ObjectMapper objectMapper;
     private final String topic;
+    private final String region;
 
     public KafkaClaimEventPublisher(KafkaTemplate<String, String> kafka, ObjectMapper objectMapper,
                                     ClaimsProperties properties) {
         this.kafka = kafka;
         this.objectMapper = objectMapper;
         this.topic = properties.eventsTopic();
+        this.region = properties.region();
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void publish(ClaimEvent event) {
         String json;
         try {
-            json = objectMapper.writeValueAsString(new Envelope(event.eventId(), event.eventType(), event.claimId(),
-                    event.claimNumber(), event.occurredAt(), event));
+            json = objectMapper.writeValueAsString(new Envelope(event.eventId(), event.eventType(), region,
+                    event.claimId(), event.claimNumber(), event.occurredAt(), event));
         } catch (JsonProcessingException e) {
             log.error("Could not serialise {} {}", event.eventType(), event.eventId(), e);
             return;

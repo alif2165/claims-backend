@@ -7,7 +7,6 @@ import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.PastOrPresent;
-import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 import java.math.BigDecimal;
@@ -25,14 +24,15 @@ public final class ClaimRequests {
                                   @Size(max = 50) String phone) {
     }
 
+    /**
+     * No market or currency: the deployment's region (CLAIMS_REGION) decides both,
+     * so a claimant can't file into another region's deployment by mistake.
+     */
     public record ReportClaim(@NotBlank @Size(max = 50) String policyNumber,
-                              @NotBlank String market,
                               @NotNull LineOfBusiness lineOfBusiness,
                               @NotNull @PastOrPresent LocalDate incidentDate,
                               @NotBlank @Size(max = 5000) String incidentDescription,
                               Map<String, Object> incidentDetails,
-                              @NotBlank @Pattern(regexp = "[A-Z]{3}", message = "must be an ISO 4217 code")
-                              String currency,
                               @NotNull @Valid ClaimantContact claimant) {
     }
 

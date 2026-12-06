@@ -9,11 +9,10 @@ import com.chubb.apac.claims.claims.persistence.ClaimantRepository;
 import com.chubb.apac.claims.common.Actor;
 import com.chubb.apac.claims.common.Role;
 import com.chubb.apac.claims.common.error.BusinessRuleException;
-import com.chubb.apac.claims.common.error.ForbiddenException;
 import com.chubb.apac.claims.common.error.NotFoundException;
 import com.chubb.apac.claims.reference.ClaimsProperties;
 import com.chubb.apac.claims.reference.StaffMember;
-import com.chubb.apac.claims.reference.StaffMemberRepository;
+import com.chubb.apac.claims.reference.StaffDirectory;
 import com.chubb.apac.claims.reference.Team;
 import com.chubb.apac.claims.reference.TeamRepository;
 import org.springframework.stereotype.Service;
@@ -37,38 +36,35 @@ public class ClaimCommandService {
     private final ClaimRepository claims;
     private final ClaimantRepository claimants;
     private final TeamRepository teams;
-    private final StaffMemberRepository staff;
+    private final StaffDirectory staffDirectory;
     private final ClaimsProperties properties;
     private final Clock clock;
 
     public ClaimCommandService(ClaimRepository claims, ClaimantRepository claimants, TeamRepository teams,
-                               StaffMemberRepository staff, ClaimsProperties properties, Clock clock) {
+                               StaffDirectory staffDirectory, ClaimsProperties properties, Clock clock) {
         this.claims = claims;
         this.claimants = claimants;
         this.teams = teams;
-        this.staff = staff;
+        this.staffDirectory = staffDirectory;
         this.properties = properties;
         this.clock = clock;
     }
 
     public Claim report(Actor actor, ReportClaim request) {
         actor.requireRole(Role.CLAIMANT);
-        if (!properties.supportsMarket(request.market())) {
-            throw new BusinessRuleException("Unsupported market " + request.market()
-                    + "; supported: " + properties.markets());
-        }
-        // Routing: the team that owns this market + line of business gets the claim in its queue.
-        Team team = teams.findByMarketAndLineOfBusiness(request.market(), request.lineOfBusiness())
+        String region = properties.region();
+        // Routing: within this region, the team for the line of business gets the claim in its queue.
+        Team team = teams.findByMarketAndLineOfBusiness(region, request.lineOfBusiness())
                 .orElseThrow(() -> new BusinessRuleException("No claims team configured for "
-                        + request.market() + " " + request.lineOfBusiness()));
+                        + region + " " + request.lineOfBusiness()));
         Instant now = clock.instant();
         if (!claimants.existsById(actor.id())) {
             var contact = request.claimant();
             claimants.save(new Claimant(actor.id(), contact.name(), contact.email(), contact.phone(), now));
         }
-        Claim claim = Claim.report(nextClaimNumber(request.market(), now), actor.id(), request.policyNumber(),
-                request.market(), request.lineOfBusiness(), request.incidentDate(), request.incidentDescription(),
-                request.incidentDetails(), request.currency(), team.getId(), now);
+        Claim claim = Claim.report(nextClaimNumber(region, now), actor.id(), request.policyNumber(),
+                region, request.lineOfBusiness(), request.incidentDate(), request.incidentDescription(),
+                request.incidentDetails(), properties.currency(), team.getId(), now);
         return claims.save(claim);
     }
 
@@ -116,15 +112,13 @@ public class ClaimCommandService {
     }
 
     private Claim load(UUID claimId) {
-        return claims.findById(claimId).orElseThrow(() -> new NotFoundException("Claim " + claimId + " not found"));
+        return claims.findByIdAndMarket(claimId, properties.region())
+                .orElseThrow(() -> new NotFoundException("Claim " + claimId + " not found"));
     }
 
-    /** Header says HANDLER; the id must also be a real handler so we know their team. */
+    /** Header says HANDLER; must be a real handler in this region so we know their team. */
     private StaffMember requireHandler(Actor actor) {
-        actor.requireRole(Role.HANDLER);
-        return staff.findById(actor.id())
-                .filter(s -> s.getRole() == Role.HANDLER)
-                .orElseThrow(() -> new ForbiddenException("Unknown handler " + actor.id()));
+        return staffDirectory.require(actor, Role.HANDLER);
     }
 
     /** Human-friendly, unique: CLM-SG-2026-000042. Sequence is global so numbers never collide. */

@@ -6,7 +6,8 @@ import com.chubb.apac.claims.common.Role;
 import com.chubb.apac.claims.common.error.BusinessRuleException;
 import com.chubb.apac.claims.common.error.ForbiddenException;
 import com.chubb.apac.claims.reference.StaffMember;
-import com.chubb.apac.claims.reference.StaffMemberRepository;
+import com.chubb.apac.claims.reference.ClaimsProperties;
+import com.chubb.apac.claims.reference.StaffDirectory;
 import com.chubb.apac.claims.workload.WorkloadViews.Exposure;
 import com.chubb.apac.claims.workload.WorkloadViews.ExposureLine;
 import com.chubb.apac.claims.workload.WorkloadViews.HandlerPerformance;
@@ -44,12 +45,15 @@ public class WorkloadQueryService {
     private static final List<String> OPEN_STATUSES = ClaimStatus.openStatuses().stream().map(Enum::name).toList();
 
     private final NamedParameterJdbcTemplate jdbc;
-    private final StaffMemberRepository staff;
+    private final StaffDirectory staff;
+    private final ClaimsProperties properties;
     private final Clock clock;
 
-    public WorkloadQueryService(NamedParameterJdbcTemplate jdbc, StaffMemberRepository staff, Clock clock) {
+    public WorkloadQueryService(NamedParameterJdbcTemplate jdbc, StaffDirectory staff, ClaimsProperties properties,
+                                Clock clock) {
         this.jdbc = jdbc;
         this.staff = staff;
+        this.properties = properties;
         this.clock = clock;
     }
 
@@ -112,7 +116,7 @@ public class WorkloadQueryService {
         return new TeamPerformance(teamId, from, to, handlers);
     }
 
-    /** Portfolio-wide outstanding liability: sum of reserves on open claims. */
+    /** Region-wide outstanding liability (this deployment's region): sum of reserves on open claims. */
     public Exposure exposure(Actor actor, String groupBy) {
         requireManager(actor);
         String column = GROUP_BY_COLUMNS.get(groupBy);
@@ -125,20 +129,17 @@ public class WorkloadQueryService {
                        sum(current_reserve)                         AS total_reserve,
                        count(*) FILTER (WHERE current_reserve = 0)  AS unreserved
                 FROM claim
-                WHERE status IN (:open)
+                WHERE status IN (:open) AND market = :region
                 GROUP BY %s, currency ORDER BY grp, currency
                 """.formatted(column, column),
-                new MapSqlParameterSource("open", OPEN_STATUSES),
+                new MapSqlParameterSource("open", OPEN_STATUSES).addValue("region", properties.region()),
                 (rs, i) -> new ExposureLine(rs.getString("grp"), rs.getString("currency"), rs.getLong("open_claims"),
                         rs.getBigDecimal("total_reserve"), rs.getLong("unreserved")));
         return new Exposure(groupBy, clock.instant(), lines);
     }
 
     private StaffMember requireManager(Actor actor) {
-        actor.requireRole(Role.MANAGER);
-        return staff.findById(actor.id())
-                .filter(s -> s.getRole() == Role.MANAGER)
-                .orElseThrow(() -> new ForbiddenException("Unknown manager " + actor.id()));
+        return staff.require(actor, Role.MANAGER);
     }
 
     /** Managers see their own team's workload and performance. */

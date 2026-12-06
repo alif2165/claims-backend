@@ -7,10 +7,10 @@ import com.chubb.apac.claims.claims.domain.ClaimStatus;
 import com.chubb.apac.claims.claims.persistence.ClaimRepository;
 import com.chubb.apac.claims.common.Actor;
 import com.chubb.apac.claims.common.Role;
-import com.chubb.apac.claims.common.error.ForbiddenException;
 import com.chubb.apac.claims.common.error.NotFoundException;
 import com.chubb.apac.claims.reference.StaffMember;
-import com.chubb.apac.claims.reference.StaffMemberRepository;
+import com.chubb.apac.claims.reference.ClaimsProperties;
+import com.chubb.apac.claims.reference.StaffDirectory;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -29,16 +29,18 @@ import java.util.UUID;
 public class ClaimQueryService {
 
     private final ClaimRepository claims;
-    private final StaffMemberRepository staff;
+    private final StaffDirectory staff;
+    private final ClaimsProperties properties;
 
-    public ClaimQueryService(ClaimRepository claims, StaffMemberRepository staff) {
+    public ClaimQueryService(ClaimRepository claims, StaffDirectory staff, ClaimsProperties properties) {
         this.claims = claims;
         this.staff = staff;
+        this.properties = properties;
     }
 
     /** Claimants may only see their own claims; staff may see any claim. */
     public ClaimDetail getClaim(Actor actor, UUID claimId) {
-        Claim claim = claims.findById(claimId)
+        Claim claim = claims.findByIdAndMarket(claimId, properties.region())
                 .orElseThrow(() -> new NotFoundException("Claim " + claimId + " not found"));
         if (actor.role() == Role.CLAIMANT && !claim.isOwnedBy(actor.id())) {
             // 404 rather than 403 so claimants can't probe which claim ids exist.
@@ -49,7 +51,8 @@ public class ClaimQueryService {
 
     public List<ClaimSummary> claimsOfClaimant(Actor actor) {
         actor.requireRole(Role.CLAIMANT);
-        return claims.findByClaimantIdOrderByReportedAtDesc(actor.id()).stream().map(ClaimSummary::of).toList();
+        return claims.findByClaimantIdAndMarketOrderByReportedAtDesc(actor.id(), properties.region()).stream()
+                .map(ClaimSummary::of).toList();
     }
 
     /** Unassigned claims for the handler's team, oldest first (FIFO pick-up). */
@@ -67,9 +70,6 @@ public class ClaimQueryService {
     }
 
     private StaffMember requireStaff(Actor actor, Role role) {
-        actor.requireRole(role);
-        return staff.findById(actor.id())
-                .filter(s -> s.getRole() == role)
-                .orElseThrow(() -> new ForbiddenException("Unknown " + role.name().toLowerCase() + " " + actor.id()));
+        return staff.require(actor, role);
     }
 }

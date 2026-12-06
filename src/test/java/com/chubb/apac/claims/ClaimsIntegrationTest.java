@@ -42,11 +42,11 @@ import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 
 /**
- * End-to-end against real Postgres and Kafka (Testcontainers). Each test uses its
- * own team so they don't see each other's claims.
+ * End-to-end against real Postgres and Kafka (Testcontainers), deployed as the SG
+ * region. Tests use different SG teams/claims so they don't interfere.
  */
 @Testcontainers
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "claims.region=SG")
 class ClaimsIntegrationTest {
 
     @Container
@@ -72,11 +72,12 @@ class ClaimsIntegrationTest {
         String handler = "sg-motor-handler-1";
 
         // Claimant reports
-        JsonNode reported = call(HttpMethod.POST, "/api/claims", claimant, "CLAIMANT", reportBody("SG", "MOTOR", "SGD"),
+        JsonNode reported = call(HttpMethod.POST, "/api/claims", claimant, "CLAIMANT", reportBody("MOTOR"),
                 HttpStatus.CREATED);
         String claimId = reported.get("id").asText();
         String claimNumber = reported.get("claimNumber").asText();
         assertThat(claimNumber).startsWith("CLM-SG-");
+        assertThat(reported.get("market").asText()).isEqualTo("SG");
 
         // It is in the team queue; handler picks it up
         JsonNode queue = call(HttpMethod.GET, "/api/handler/queue", handler, "HANDLER", null, HttpStatus.OK);
@@ -100,6 +101,7 @@ class ClaimsIntegrationTest {
         assertThat(view.get("status").asText()).isEqualTo("SETTLED");
         assertThat(view.get("decision").get("settledAmount").decimalValue()).isEqualByComparingTo("4200");
         assertThat(view.has("currentReserve")).isFalse();
+        assertThat(view.get("currency").asText()).isEqualTo("SGD");
         assertThat(view.get("timeline")).hasSize(5);
 
         // Someone else's claim is invisible
@@ -120,11 +122,11 @@ class ClaimsIntegrationTest {
     @Test
     void onlyOneHandlerWinsAConcurrentPickUp() throws Exception {
         String claimId = call(HttpMethod.POST, "/api/claims", "it-claimant-race", "CLAIMANT",
-                reportBody("HK", "MOTOR", "HKD"), HttpStatus.CREATED).get("id").asText();
+                reportBody("MOTOR"), HttpStatus.CREATED).get("id").asText();
 
         CountDownLatch start = new CountDownLatch(1);
         List<Callable<HttpStatus>> pickUps = new ArrayList<>();
-        for (String handler : List.of("hk-motor-handler-1", "hk-motor-handler-2")) {
+        for (String handler : List.of("sg-motor-handler-1", "sg-motor-handler-2")) {
             pickUps.add(() -> {
                 start.await();
                 return (HttpStatus) exchange(HttpMethod.POST, "/api/claims/" + claimId + "/assign", handler,
@@ -141,50 +143,60 @@ class ClaimsIntegrationTest {
             assertThat(statuses).containsExactlyInAnyOrder(HttpStatus.OK, HttpStatus.CONFLICT);
         }
         assertThat(db.queryForObject("SELECT assigned_handler_id FROM claim WHERE id = ?::uuid", String.class,
-                claimId)).startsWith("hk-motor-handler-");
+                claimId)).startsWith("sg-motor-handler-");
     }
 
     @Test
     void managerSeesWorkloadAndOutstandingExposure() throws Exception {
-        String handler = "nz-property-handler-1";
-        String claimant = "it-claimant-nz";
+        String handler = "sg-property-handler-1";
+        String claimant = "it-claimant-property";
         String reservedId = call(HttpMethod.POST, "/api/claims", claimant, "CLAIMANT",
-                reportBody("NZ", "PROPERTY", "NZD"), HttpStatus.CREATED).get("id").asText();
-        call(HttpMethod.POST, "/api/claims", claimant, "CLAIMANT", reportBody("NZ", "PROPERTY", "NZD"),
+                reportBody("PROPERTY"), HttpStatus.CREATED).get("id").asText();
+        call(HttpMethod.POST, "/api/claims", claimant, "CLAIMANT", reportBody("PROPERTY"),
                 HttpStatus.CREATED);
         call(HttpMethod.POST, "/api/claims/" + reservedId + "/assign", handler, "HANDLER", null, HttpStatus.OK);
         call(HttpMethod.PUT, "/api/claims/" + reservedId + "/reserve", handler, "HANDLER",
                 Map.of("amount", 12000), HttpStatus.OK);
 
-        JsonNode workload = call(HttpMethod.GET, "/api/teams/NZ-PROPERTY/workload", "nz-property-manager", "MANAGER",
+        JsonNode workload = call(HttpMethod.GET, "/api/teams/SG-PROPERTY/workload", "sg-property-manager", "MANAGER",
                 null, HttpStatus.OK);
         assertThat(workload.get("unassigned").asLong()).isEqualTo(1);
         assertThat(workload.get("claimsByStatus").get("IN_REVIEW").asLong()).isEqualTo(1);
 
-        JsonNode exposure = call(HttpMethod.GET, "/api/exposure?groupBy=team", "nz-property-manager", "MANAGER",
+        JsonNode exposure = call(HttpMethod.GET, "/api/exposure?groupBy=team", "sg-property-manager", "MANAGER",
                 null, HttpStatus.OK);
-        JsonNode nz = null;
+        JsonNode property = null;
         for (JsonNode line : exposure.get("lines")) {
-            if (line.get("group").asText().equals("NZ-PROPERTY")) {
-                nz = line;
+            if (line.get("group").asText().equals("SG-PROPERTY")) {
+                property = line;
             }
         }
-        assertThat(nz).isNotNull();
-        assertThat(nz.get("openClaims").asLong()).isEqualTo(2);
-        assertThat(nz.get("totalReserve").decimalValue()).isEqualByComparingTo("12000");
-        assertThat(nz.get("unreservedClaims").asLong()).isEqualTo(1);
+        assertThat(property).isNotNull();
+        assertThat(property.get("currency").asText()).isEqualTo("SGD");
+        assertThat(property.get("openClaims").asLong()).isEqualTo(2);
+        assertThat(property.get("totalReserve").decimalValue()).isEqualByComparingTo("12000");
+        assertThat(property.get("unreservedClaims").asLong()).isEqualTo(1);
 
         // A manager cannot read another team's workload
-        call(HttpMethod.GET, "/api/teams/SG-MOTOR/workload", "nz-property-manager", "MANAGER", null,
+        call(HttpMethod.GET, "/api/teams/SG-MOTOR/workload", "sg-property-manager", "MANAGER", null,
                 HttpStatus.FORBIDDEN);
+    }
+
+    @Test
+    void staffFromAnotherRegionCannotUseThisDeployment() throws Exception {
+        JsonNode problem = call(HttpMethod.GET, "/api/handler/queue", "hk-motor-handler-1", "HANDLER", null,
+                HttpStatus.FORBIDDEN);
+        assertThat(problem.get("detail").asText()).contains("belongs to region HK");
+        call(HttpMethod.GET, "/api/exposure", "my-property-manager", "MANAGER", null, HttpStatus.FORBIDDEN);
     }
 
     // ------------------------------------------------------------------ helpers
 
-    private Map<String, Object> reportBody(String market, String lob, String currency) {
-        return Map.of("policyNumber", "POL-IT-1", "market", market, "lineOfBusiness", lob,
+    /** No market or currency in the body: the deployment's region decides both. */
+    private Map<String, Object> reportBody(String lob) {
+        return Map.of("policyNumber", "POL-IT-1", "lineOfBusiness", lob,
                 "incidentDate", "2026-01-15", "incidentDescription", "Integration test incident",
-                "currency", currency, "claimant", Map.of("name", "Test Claimant"));
+                "claimant", Map.of("name", "Test Claimant"));
     }
 
     private JsonNode call(HttpMethod method, String path, String actorId, String role, Object body,

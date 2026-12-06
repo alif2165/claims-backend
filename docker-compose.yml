@@ -60,6 +60,8 @@ services:
       kafka:
         condition: service_healthy
     environment:
+      # Region this deployment serves. Same image everywhere; set per region (e.g. CLAIMS_REGION=MY).
+      CLAIMS_REGION: ${CLAIMS_REGION:-SG}
       DB_URL: jdbc:postgresql://postgres:5432/claims
       DB_USER: claims
       DB_PASSWORD: claims

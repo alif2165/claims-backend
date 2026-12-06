@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Query;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 public interface ClaimRepository extends JpaRepository<Claim, UUID> {
@@ -20,8 +21,11 @@ public interface ClaimRepository extends JpaRepository<Claim, UUID> {
     List<Claim> findByAssignedHandlerIdAndStatusInOrderByReportedAtAsc(String handlerId,
                                                                        Collection<ClaimStatus> statuses);
 
-    /** Claimant tracking. Served by ix_claim_claimant. */
-    List<Claim> findByClaimantIdOrderByReportedAtDesc(String claimantId);
+    /** Claimant tracking within this region. Served by ix_claim_claimant. */
+    List<Claim> findByClaimantIdAndMarketOrderByReportedAtDesc(String claimantId, String market);
+
+    /** Claims are only visible to the deployment of the region they belong to. */
+    Optional<Claim> findByIdAndMarket(UUID id, String market);
 
     @Query(value = "SELECT nextval('claim_number_seq')", nativeQuery = true)
     long nextClaimSequence();
