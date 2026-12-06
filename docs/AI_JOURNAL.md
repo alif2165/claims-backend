@@ -53,3 +53,15 @@
 **AI Suggested:** Agreed circuit breakers are the right tool once services exist, but they fail fast rather than make the call succeed (settle still unavailable without claims data), they add per-call breaker/timeout/fallback work a monolith doesn't need, and they don't address the single-transaction, shared-data or time-box reasons. Recommended keeping the modular monolith and naming Resilience4j as the extraction-time pattern in the write-up.
 **I accepted / challenged / overrode:** Challenged, then accepted: keep the modular monolith; circuit breakers + service extraction go in the write-up as the scaling path.
 **Reasoning:** Modular monolith for now; when we need to scale we will move to microservices and Kubernetes.
+
+### AI Journal Entry – 2026-12-06 · Phase 3 start: repository
+**Asked:** (AI asked) Create an empty private repo `chubb-claims-backend`; this AI session cannot create repos on my account.
+**AI Suggested:** I create it on github.com/new; AI pushes the history.
+**I accepted / challenged / overrode:** Created `alif2165/claims-backend` (different name from the plan; AI used it as-is).
+**Reasoning:** _Not given in chat; Ali to add._
+
+### AI Journal Entry – 2026-12-06 · Phase 3 checkpoint 1 (steps 0–3: scaffold, schema, domain)
+**Asked:** Implement the approved plan step by step.
+**AI Suggested:** Boot 3.5.16 scaffold + Compose (Postgres 16, KRaft Kafka) + multi-stage Dockerfile. Flyway schema with indexes per read path and `version` for optimistic locking. Human-readable seeded ids (`SG-MOTOR`, `sg-motor-handler-1`) so the demo can use them as headers. Claim aggregate as the only way to change state: enum transition table, a single `transitionTo` choke point that audits, guards for team / assigned handler / owner, reserve history, events registered via Spring Data `AbstractAggregateRoot`. 39 unit tests incl. exhaustive transition matrix. Hibernate schema validation caught `CHAR(3)` vs `String` for currency; changed to `VARCHAR(3)` (never deployed, so V1 was edited rather than adding V3).
+**I accepted / challenged / overrode:** _Pending your review_
+**Reasoning:** _Pending_
