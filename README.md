@@ -25,6 +25,8 @@ This starts Postgres, Kafka and the app. The first build downloads Maven depende
 
 Stop with `docker compose down` (add `-v` to wipe the database).
 
+**Port clashes:** Postgres is published on host port **5433** (not 5432) so it doesn't collide with a local Postgres. If any port is taken, override it, e.g. `POSTGRES_HOST_PORT=5434 KAFKA_HOST_PORT=9093 APP_HOST_PORT=8081 docker compose up --build`. Containers talk over the internal network, so this never affects the app.
+
 ### Demo
 
 With the stack running (needs `curl` and `jq`):
@@ -40,7 +42,7 @@ It walks the core flow: claimant reports → handler picks up (and a second hand
 
 ```bash
 docker compose up -d postgres kafka
-./mvnw spring-boot:run
+./mvnw spring-boot:run          # connects to localhost:5433 and localhost:9092 by default
 ```
 
 ## Identity (stubbed)
