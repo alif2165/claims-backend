@@ -54,10 +54,12 @@ public class KafkaClaimEventPublisher {
         // Key = claimId so all events for one claim land on one partition, in order.
         kafka.send(topic, event.claimId().toString(), json).whenComplete((result, ex) -> {
             if (ex != null) {
-                log.error("Failed to publish {} {} for claim {}", event.eventType(), event.eventId(),
+                log.error("KAFKA PUBLISH FAILED event={} eventId={} claim={}", event.eventType(), event.eventId(),
                         event.claimNumber(), ex);
             } else {
-                log.debug("Published {} for claim {}", event.eventType(), event.claimNumber());
+                var meta = result.getRecordMetadata();
+                log.info("KAFKA PUBLISHED event={} claim={} topic={} partition={} offset={}", event.eventType(),
+                        event.claimNumber(), meta.topic(), meta.partition(), meta.offset());
             }
         });
     }

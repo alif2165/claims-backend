@@ -2,6 +2,9 @@ package com.chubb.apac.claims.notifications;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
 
@@ -20,6 +23,8 @@ import java.util.concurrent.ConcurrentHashMap;
 @Component
 public class ClaimNotificationListener {
 
+    private static final Logger log = LoggerFactory.getLogger(ClaimNotificationListener.class);
+
     private final NotificationSender sender;
     private final ObjectMapper objectMapper;
     private final Set<String> processedEventIds = ConcurrentHashMap.newKeySet();
@@ -30,9 +35,12 @@ public class ClaimNotificationListener {
     }
 
     @KafkaListener(topics = "${claims.events-topic}", groupId = "notifications")
-    public void onClaimEvent(String message) throws IOException {
-        JsonNode envelope = objectMapper.readTree(message);
+    public void onClaimEvent(ConsumerRecord<String, String> record) throws IOException {
+        JsonNode envelope = objectMapper.readTree(record.value());
+        log.info("KAFKA CONSUMED event={} claim={} partition={} offset={}", envelope.path("eventType").asText(),
+                envelope.path("claimNumber").asText(), record.partition(), record.offset());
         if (!processedEventIds.add(envelope.path("eventId").asText())) {
+            log.info("KAFKA DUPLICATE skipped eventId={}", envelope.path("eventId").asText());
             return;
         }
         JsonNode payload = envelope.path("payload");
