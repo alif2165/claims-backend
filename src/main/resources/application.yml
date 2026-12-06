@@ -23,3 +23,7 @@ claims:
   # A market must also have seeded teams (see V2__reference_data.sql) for claims to be routed.
   markets: [AU, NZ, SG, HK, MY, TH]
   events-topic: claims.claim-events
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
