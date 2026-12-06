@@ -22,10 +22,11 @@ This starts Postgres, Kafka and the app. The first build downloads Maven depende
 | API | http://localhost:8080 |
 | Swagger UI | http://localhost:8080/swagger-ui.html |
 | Health | http://localhost:8080/actuator/health |
+| Database UI (Adminer) | http://localhost:8081 (System **PostgreSQL**, Server `postgres`, user/password/database `claims`) |
 
 Stop with `docker compose down` (add `-v` to wipe the database).
 
-**Port clashes:** Postgres is published on host port **5433** (not 5432) so it doesn't collide with a local Postgres. If any port is taken, override it, e.g. `POSTGRES_HOST_PORT=5434 KAFKA_HOST_PORT=9093 APP_HOST_PORT=8081 docker compose up --build`. Containers talk over the internal network, so this never affects the app.
+**Port clashes:** Postgres is published on host port **5433** (not 5432) so it doesn't collide with a local Postgres. If any port is taken, override it, e.g. `POSTGRES_HOST_PORT=5434 KAFKA_HOST_PORT=9093 APP_HOST_PORT=8090 ADMINER_HOST_PORT=8082 docker compose up --build`. Containers talk over the internal network, so this never affects the app.
 
 ### Demo
 

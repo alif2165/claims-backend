@@ -10,7 +10,11 @@ Folders: **0. Health** · **1. Happy path** (report → pick up → reserve → 
 
 ## Postgres
 
-Open a SQL shell:
+**Browser UI (no install):** open http://localhost:8081 (Adminer, started by docker compose) and log in with
+System **PostgreSQL**, Server `postgres`, Username `claims`, Password `claims`, Database `claims`.
+Click a table (e.g. `claim`) and **Select data** to browse rows, or use **SQL command** to run the queries below.
+
+Or open a SQL shell:
 
 ```bash
 docker compose exec postgres psql -U claims -d claims

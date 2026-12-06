@@ -15,6 +15,19 @@ services:
       timeout: 3s
       retries: 10
 
+  # Browser UI for the database: http://localhost:8081
+  # Login: System=PostgreSQL, Server=postgres, Username=claims, Password=claims, Database=claims
+  adminer:
+    image: adminer:4
+    depends_on:
+      - postgres
+    environment:
+      ADMINER_DEFAULT_SERVER: postgres
+    # Bind IPv4 explicitly: the image's default [::] fails on Docker hosts without IPv6.
+    command: ["php", "-S", "0.0.0.0:8080", "-t", "/var/www/html"]
+    ports:
+      - "${ADMINER_HOST_PORT:-8081}:8080"
+
   kafka:
     image: apache/kafka:3.9.1
     environment:
