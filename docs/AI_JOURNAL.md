@@ -1,0 +1,55 @@
+# AI Working Journal
+
+### AI Journal Entry – 2026-12-06 · Phase 1 (Architecture & Prioritisation)
+**Asked:** Deliver Phase 1 only: entities, service boundaries, REST vs Kafka, state machine, MVP slice, not-building list and assumptions, grounded in the uploaded brief and guidelines.
+**AI Suggested:** A modular monolith (claims, workload, notifications) whose modules talk only via events. REST for all user-facing commands and queries; Kafka `claims.claim-events` keyed by claimId for a workload/exposure projection and notifications. A 6-state lifecycle in an enum transition table, with optimistic locking on pick-up. Exposure via per-claim reserves. MVP = report → pick up → info request → reserve → approve/reject → settle, plus the projection. Flagged the manager/exposure gap and the "assume and proceed" conflict, and raised 10 questions.
+**I accepted / challenged / overrode:** Accepted the overall shape (modular monolith, REST for user-facing calls, reserves for exposure, MVP slice, not-building list). Overrode two recommendations and changed the process rule (entries below).
+**Reasoning:** _Not given in chat; Ali to add._
+
+### AI Journal Entry – 2026-12-06 · Process rule
+**Asked:** (AI asked) Stop on every ambiguity, or propose defaults and proceed? Guidelines tip 5 says "state your assumptions and proceed".
+**AI Suggested:** Propose a default for small ambiguities and confirm in batches.
+**I accepted / challenged / overrode:** Overrode my own original "do not make any assumptions" rule: assume and proceed.
+**Reasoning:** _Not given in chat; Ali to add._
+
+### AI Journal Entry – 2026-12-06 · Scope decisions taken as recommended
+**Asked:** Q2, Q4, Q5, Q6, Q7, Q9 from Phase 1.
+**AI Suggested:** Manager persona + exposure in MVP; publish to Kafka after commit (accept dual-write gap); stub actor via headers; free-text policy number; markets as a configurable list (offered as alternative to a fixed list); authority limits and withdraw out.
+**I accepted / challenged / overrode:** Accepted all six.
+**Reasoning:** _Not given in chat; Ali to add._
+
+### AI Journal Entry – 2026-12-06 · Workload & exposure read model
+**Asked:** Q3: Kafka-fed projection vs direct SQL for workload/exposure.
+**AI Suggested:** Kafka-fed projection (gives Kafka a real job, CQRS-lite).
+**I accepted / challenged / overrode:** Overrode: use direct SQL queries for this scope. Kafka now feeds notifications only.
+**Reasoning:** _Not given in chat; Ali to add._
+
+### AI Journal Entry – 2026-12-06 · Lifecycle: approval vs settlement
+**Asked:** Q8: separate APPROVED and SETTLED states?
+**AI Suggested:** Keep them separate (decision communicated, then payment recorded).
+**I accepted / challenged / overrode:** Overrode: the decision settles the claim directly; no APPROVED state for now.
+**Reasoning:** _Not given in chat; Ali to add._
+
+### AI Journal Entry – 2026-12-06 · Delivery setup
+**Asked:** Q10: where does the code live, and is Docker available?
+**AI Suggested:** New private GitHub repo or a local folder; Docker needed for Kafka.
+**I accepted / challenged / overrode:** Decided: run locally on Docker; push to a new repo on my GitHub account; series of meaningful commits.
+**Reasoning:** _Not given in chat; Ali to add._
+
+### AI Journal Entry – 2026-12-06 · Phase 2 (Implementation plan)
+**Asked:** Concrete ordered plan for ~3h: structure, dependencies, DB + schema, endpoints, Kafka topics/events, testing approach.
+**AI Suggested:** Java 21 + Spring Boot 3.5.16 (flagged: 3.x OSS support ended Jun 2026), Maven, PostgreSQL 16 + Flyway, Kafka KRaft via Docker Compose, Testcontainers. Packages common / reference / claims / workload / notifications. 14 REST endpoints across claimant, handler, manager. One topic `claims.claim-events` keyed by claimId, 7 event types, notifications as the only consumer. Unit tests on the transition table and aggregate guards; Testcontainers e2e + concurrent pick-up + exposure tests. 9 ordered steps with planned commit messages; cut order if short on time. Phase 3 runs with 3 checkpoints, commits authored as Ali with a Co-Authored-By: Claude trailer.
+**I accepted / challenged / overrode:** Approved the plan ("I approved the design").
+**Reasoning:** _Not given in chat; Ali to add._
+
+### AI Journal Entry – 2026-12-06 · Challenge: why not microservices?
+**Asked:** Why not one service per domain, for independence, resilience and avoiding cascading failure?
+**AI Suggested:** Keep the modular monolith. Reasons: microservices add network hops where cascades start unless timeouts/circuit breakers are built; the claim state + audit + reserve change must be one ACID transaction (would need sagas); workload reads claims data directly per Q3(b), so a split would be a distributed monolith; 3h time box and one developer. Resilience where it matters is already via Kafka (notifications can fail without blocking claims); modules talk via events so they can be extracted later.
+**I accepted / challenged / overrode:** Challenged the monolith choice; after a follow-up on circuit breakers (next entry), accepted the modular monolith.
+**Reasoning:** _Not given in chat; Ali to add._
+
+### AI Journal Entry – 2026-12-06 · Challenge: circuit breakers make microservices resilient
+**Asked:** Circuit breakers stop cascading failure between microservices, so why not split?
+**AI Suggested:** Agreed circuit breakers are the right tool once services exist, but they fail fast rather than make the call succeed (settle still unavailable without claims data), they add per-call breaker/timeout/fallback work a monolith doesn't need, and they don't address the single-transaction, shared-data or time-box reasons. Recommended keeping the modular monolith and naming Resilience4j as the extraction-time pattern in the write-up.
+**I accepted / challenged / overrode:** Challenged, then accepted: keep the modular monolith; circuit breakers + service extraction go in the write-up as the scaling path.
+**Reasoning:** Modular monolith for now; when we need to scale we will move to microservices and Kubernetes.
