@@ -65,3 +65,9 @@
 **AI Suggested:** Boot 3.5.16 scaffold + Compose (Postgres 16, KRaft Kafka) + multi-stage Dockerfile. Flyway schema with indexes per read path and `version` for optimistic locking. Human-readable seeded ids (`SG-MOTOR`, `sg-motor-handler-1`) so the demo can use them as headers. Claim aggregate as the only way to change state: enum transition table, a single `transitionTo` choke point that audits, guards for team / assigned handler / owner, reserve history, events registered via Spring Data `AbstractAggregateRoot`. 39 unit tests incl. exhaustive transition matrix. Hibernate schema validation caught `CHAR(3)` vs `String` for currency; changed to `VARCHAR(3)` (never deployed, so V1 was edited rather than adding V3).
 **I accepted / challenged / overrode:** _Pending your review_
 **Reasoning:** _Pending_
+
+### AI Journal Entry – 2026-12-06 · Phase 3 checkpoint 2 (steps 4–5: REST APIs, Kafka, notifications)
+**Asked:** Continue the plan: claimant + handler APIs, Kafka publishing, notifications consumer.
+**AI Suggested:** Actor from headers via an argument resolver (swappable for JWT). RFC 7807 errors: 401/403/404/409/422; optimistic-lock conflicts → 409. Explicit command endpoints (`/assign`, `/settle`, `/reject`) instead of `PATCH status`. Claimants get 404 (not 403) on other people's claims and never see the reserve. Claim numbers `CLM-{market}-{year}-{seq}`. Events forwarded to Kafka with `@TransactionalEventListener(AFTER_COMMIT)`, key = claimId, acks=all + idempotent producer. Notifications listener reads the JSON envelope (not Java classes) so it is extractable, dedupes on eventId in memory, sends through a `NotificationSender` port (logging adapter). Verified end to end over HTTP and on the topic.
+**I accepted / challenged / overrode:** _Pending your review_
+**Reasoning:** _Pending_
