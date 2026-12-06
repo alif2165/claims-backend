@@ -20,7 +20,7 @@ class RegionStartupLogger {
 
     @EventListener(ApplicationReadyEvent.class)
     void logRegion() {
-        log.info("CLAIMS REGION={} currency={} topic={}", properties.region(), properties.currency(),
-                properties.eventsTopic());
+        log.info("CLAIMS REGION={} currency={} timezone={} topic={}", properties.region(), properties.currency(),
+                properties.zoneId(), properties.eventsTopic());
     }
 }

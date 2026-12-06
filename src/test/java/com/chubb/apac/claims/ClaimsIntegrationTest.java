@@ -183,6 +183,16 @@ class ClaimsIntegrationTest {
     }
 
     @Test
+    void databaseDisplaysTimesInTheRegionsLocalTimezone() {
+        String setting = db.queryForObject("""
+                SELECT array_to_string(setconfig, ',') FROM pg_db_role_setting
+                WHERE setdatabase = (SELECT oid FROM pg_database WHERE datname = current_database())
+                  AND setrole = 0
+                """, String.class);
+        assertThat(setting).contains("TimeZone=Asia/Singapore");
+    }
+
+    @Test
     void staffFromAnotherRegionCannotUseThisDeployment() throws Exception {
         JsonNode problem = call(HttpMethod.GET, "/api/handler/queue", "hk-motor-handler-1", "HANDLER", null,
                 HttpStatus.FORBIDDEN);

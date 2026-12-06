@@ -83,11 +83,12 @@ flowchart TB
 
 | What the region decides | How |
 |---|---|
-| Market and currency of every claim | Stamped from `CLAIMS_REGION` and `claims.region-currencies`; the report request has no market/currency field, so a claim can't be filed into the wrong region |
+| Market and currency of every claim | Stamped from `CLAIMS_REGION` and the `claims.regions` catalogue; the report request has no market/currency field, so a claim can't be filed into the wrong region |
 | Routing | Team = this region + line of business (`MY-PROPERTY`) |
 | Who may act | `StaffDirectory`: staff must belong to a team in this region, else 403 |
 | What is visible | Claim lookups, "my claims" and exposure are filtered to the region (defence in depth if a database is ever shared) |
 | Events | Kafka envelope carries `region`, so a group consumer can combine all regions |
+| Local time in the database | On startup the app sets the region database's default timezone (e.g. `Asia/Singapore`), so Adminer/psql show `20:03+08` instead of `12:03+00`. Storage stays `TIMESTAMPTZ` (an absolute instant); the API keeps returning UTC (`…Z`) |
 | Startup safety | App refuses to start if `CLAIMS_REGION` is missing or not in the catalogue |
 
 **Why:** data stays in-region (residency), a failure in one region can't affect another, and region-specific rules or release timing are possible later without forking the code.
@@ -166,6 +167,7 @@ I proposed a separate APPROVED state before SETTLED; the decision was to settle 
 - The six region codes (`AU, NZ, SG, HK, MY, TH`) and their currencies are placeholders in config; each region needs seeded teams.
 - One team per region + line of business; one handler per claim; claimants are created on first report.
 - Claims are in the region's local currency (taken from config, not the request); no FX.
+- Timestamps are stored as absolute instants (`TIMESTAMPTZ`) and displayed in the region's local timezone in its database; the API returns UTC and clients convert for display.
 - Staff belong to exactly one region and can only use that region's deployment.
 - Staff can view any claim; managers see their own team's workload/performance and portfolio-wide exposure.
 - A claim can only be rejected from IN_REVIEW (not while awaiting information).

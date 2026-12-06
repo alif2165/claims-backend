@@ -380,7 +380,7 @@ sequenceDiagram
     participant K as Kafka
 
     Ops->>App: start with CLAIMS_REGION=MY
-    App->>Props: bind claims.region, claims.region-currencies
+    App->>Props: bind claims.region, claims.regions (currency, timezone)
     alt CLAIMS_REGION missing or not in catalogue
         Props-->>App: IllegalArgumentException
         App-->>Ops: startup fails: "CLAIMS_REGION is not set ..." / "Unknown region 'XX'"
@@ -389,6 +389,7 @@ sequenceDiagram
         FW->>DB: V1 schema, V2 reference data (if not applied)
         App->>K: create topic claims.claim-events if missing (3 partitions)
         App->>App: start Kafka listener (group "notifications")
+        App->>DB: ALTER DATABASE ... SET timezone TO 'Asia/Kuala_Lumpur' (display only)
         App-->>Ops: log "CLAIMS REGION=MY currency=MYR", /actuator/info shows region MY
     end
 ```

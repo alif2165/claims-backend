@@ -66,7 +66,7 @@ Authentication is out of scope. Every call carries two headers, and role checks 
 | Handler | `HANDLER` | `sg-motor-handler-1`, `sg-motor-handler-2` |
 | Manager | `MANAGER` | `sg-motor-manager` |
 
-Seeded teams: one per region × line of business, ids like `SG-MOTOR`, `SG-PROPERTY`. Staff ids follow `<team-id lowercase>-handler-1|2` and `<team-id lowercase>-manager`. Staff can only use the deployment of their own region (`hk-motor-handler-1` gets 403 on an SG deployment). Supported regions and their currencies are in `application.yml` (`claims.region-currencies`); the six codes are placeholders.
+Seeded teams: one per region × line of business, ids like `SG-MOTOR`, `SG-PROPERTY`. Staff ids follow `<team-id lowercase>-handler-1|2` and `<team-id lowercase>-manager`. Staff can only use the deployment of their own region (`hk-motor-handler-1` gets 403 on an SG deployment). Supported regions, with their currency and local timezone, are in `application.yml` (`claims.regions`); the six codes are placeholders. The database shows times in the region's local timezone (e.g. `+08` for SG); the API returns UTC.
 
 ## API
 

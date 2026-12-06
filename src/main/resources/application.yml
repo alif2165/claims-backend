@@ -34,14 +34,15 @@ claims:
   # Which region this deployment serves. REQUIRED: set CLAIMS_REGION (e.g. SG, MY) wherever the app is deployed.
   # Same build for every region; each region has its own database and Kafka.
   region: ${CLAIMS_REGION}
-  # Supported regions and their claim currency. Region codes are placeholders (ASSUMPTION) for the six markets.
-  region-currencies:
-    AU: AUD
-    NZ: NZD
-    SG: SGD
-    HK: HKD
-    MY: MYR
-    TH: THB
+  # Supported regions: claim currency and local timezone (used to display times in the region's DB).
+  # Region codes are placeholders (ASSUMPTION) for the six markets.
+  regions:
+    AU: { currency: AUD, timezone: Australia/Sydney }
+    NZ: { currency: NZD, timezone: Pacific/Auckland }
+    SG: { currency: SGD, timezone: Asia/Singapore }
+    HK: { currency: HKD, timezone: Asia/Hong_Kong }
+    MY: { currency: MYR, timezone: Asia/Kuala_Lumpur }
+    TH: { currency: THB, timezone: Asia/Bangkok }
   events-topic: claims.claim-events
 
 springdoc:

@@ -22,6 +22,10 @@ docker compose exec postgres psql -U claims -d claims
 
 Or connect a GUI (DBeaver, pgAdmin, IntelliJ): host `localhost`, port `5433`, database `claims`, user `claims`, password `claims`.
 
+Times show in the region's local time (e.g. `2026-12-06 20:08:47+08` for SG), because the app sets the database's
+default timezone on startup. The stored value is an absolute instant, so it is the same moment as `12:08:47+00`;
+the API returns it in UTC (`2026-12-06T12:08:47Z`).
+
 Useful queries:
 
 ```sql

@@ -95,3 +95,9 @@
 **AI Suggested:** `docs/SEQUENCE_DIAGRAMS.md`: an overview system sequence diagram (actors vs system as a black box) plus detailed diagrams per flow: report, queue + concurrent pick-up, information round trip, reserve, settle, reject, claimant tracking, manager views, refused action (rollback, no event), startup region check. All Mermaid blocks parse.
 **I accepted / challenged / overrode:** _Pending your review_
 **Reasoning:** _Pending_
+
+### AI Journal Entry – 2026-12-06 · Timestamps in local time
+**Asked:** Why is time stored incorrectly (`2026-12-06 12:03:34+00`)? Then: for now store it in the correct format.
+**AI Suggested:** Explained the value was correct (12:03 UTC = 20:03 MYT) and that UTC storage is deliberate across six timezones. For the follow-up, kept `TIMESTAMPTZ` storage (absolute instant) and made each region's database display its local time: per-region timezone added to the `claims.regions` catalogue (validated at startup), and the app sets the database default timezone on startup, so Adminer/psql show `20:08+08` for SG. API stays ISO-8601 UTC. Did not switch to timezone-less `TIMESTAMP`, which would lose the instant.
+**I accepted / challenged / overrode:** Asked for local time in the database "for now"; _review pending_.
+**Reasoning:** _Ali to add._
