@@ -1,8 +1,8 @@
 {
   "info": {
-    "_postman_id": "01cba281-dfe2-48ab-95f1-6b429f6d9bc1",
+    "_postman_id": "5104accf-0bcc-4f86-a6d0-192afffaa409",
     "name": "Claims Backend API",
-    "description": "All endpoints of the claims backend. Run the folders in order with the Collection Runner: ids are captured into collection variables as you go. Identity is stubbed with X-Actor-Id / X-Actor-Role headers. Start the stack with `docker compose up --build` first.",
+    "description": "All endpoints of the claims backend. Run the folders in order with the Collection Runner: ids are captured into collection variables as you go. Identity is stubbed with X-Actor-Id / X-Actor-Role headers. Written for a deployment with CLAIMS_REGION=SG (the docker compose default); start the stack with `docker compose up --build` first.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -27,8 +27,12 @@
       "value": "sg-motor-handler-2"
     },
     {
-      "key": "auHandlerId",
-      "value": "au-property-handler-1"
+      "key": "propertyHandlerId",
+      "value": "sg-property-handler-1"
+    },
+    {
+      "key": "otherRegionHandlerId",
+      "value": "hk-motor-handler-1"
     },
     {
       "key": "managerId",
@@ -139,10 +143,10 @@
                 "claims"
               ]
             },
-            "description": "Creates the claim, routes it to the SG-MOTOR team queue. Saves claimId for the next requests.",
+            "description": "No market/currency in the body: the deployment's region (CLAIMS_REGION, SG here) decides both. Routed to the SG-MOTOR queue. Saves claimId.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"policyNumber\": \"POL-SG-2026-0042\",\n  \"market\": \"SG\",\n  \"lineOfBusiness\": \"MOTOR\",\n  \"incidentDate\": \"2026-12-01\",\n  \"incidentDescription\": \"Rear-ended at a junction on Orchard Road\",\n  \"incidentDetails\": {\n    \"vehicleReg\": \"SGX1234A\",\n    \"thirdPartyInvolved\": true\n  },\n  \"currency\": \"SGD\",\n  \"claimant\": {\n    \"name\": \"Tan Wei\",\n    \"email\": \"tan.wei@example.com\",\n    \"phone\": \"+65 9123 4567\"\n  }\n}",
+              "raw": "{\n  \"policyNumber\": \"POL-SG-2026-0042\",\n  \"lineOfBusiness\": \"MOTOR\",\n  \"incidentDate\": \"2026-12-01\",\n  \"incidentDescription\": \"Rear-ended at a junction on Orchard Road\",\n  \"incidentDetails\": {\n    \"vehicleReg\": \"SGX1234A\",\n    \"thirdPartyInvolved\": true\n  },\n  \"claimant\": {\n    \"name\": \"Tan Wei\",\n    \"email\": \"tan.wei@example.com\",\n    \"phone\": \"+65 9123 4567\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -964,7 +968,7 @@
       "name": "2. Rejection path",
       "item": [
         {
-          "name": "1. Claimant - report a property claim (AU)",
+          "name": "1. Claimant - report a property claim",
           "event": [
             {
               "listen": "test",
@@ -1005,7 +1009,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"policyNumber\": \"POL-AU-7781\",\n  \"market\": \"AU\",\n  \"lineOfBusiness\": \"PROPERTY\",\n  \"incidentDate\": \"2026-11-28\",\n  \"incidentDescription\": \"Storm damage to roof\",\n  \"incidentDetails\": {\n    \"address\": \"12 Example St, Sydney\",\n    \"peril\": \"STORM\"\n  },\n  \"currency\": \"AUD\",\n  \"claimant\": {\n    \"name\": \"Tan Wei\"\n  }\n}",
+              "raw": "{\n  \"policyNumber\": \"POL-SG-HOME-5521\",\n  \"lineOfBusiness\": \"PROPERTY\",\n  \"incidentDate\": \"2026-12-04\",\n  \"incidentDescription\": \"Pipe burst in the kitchen; water damaged flooring, cabinets and the unit below\",\n  \"incidentDetails\": {\n    \"propertyType\": \"RESIDENTIAL\",\n    \"address\": \"Blk 123 Ang Mo Kio Ave 3, #08-45, Singapore 560123\",\n    \"peril\": \"WATER_DAMAGE\",\n    \"estimatedDamage\": 6500\n  },\n  \"claimant\": {\n    \"name\": \"Tan Wei\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1015,7 +1019,7 @@
           }
         },
         {
-          "name": "2. AU handler - pick up",
+          "name": "2. Property handler - pick up",
           "event": [
             {
               "listen": "test",
@@ -1032,7 +1036,7 @@
             "header": [
               {
                 "key": "X-Actor-Id",
-                "value": "{{auHandlerId}}"
+                "value": "{{propertyHandlerId}}"
               },
               {
                 "key": "X-Actor-Role",
@@ -1058,7 +1062,7 @@
           }
         },
         {
-          "name": "3. AU handler - reject without reason (400)",
+          "name": "3. Property handler - reject without reason (400)",
           "event": [
             {
               "listen": "test",
@@ -1075,7 +1079,7 @@
             "header": [
               {
                 "key": "X-Actor-Id",
-                "value": "{{auHandlerId}}"
+                "value": "{{propertyHandlerId}}"
               },
               {
                 "key": "X-Actor-Role",
@@ -1110,7 +1114,7 @@
           }
         },
         {
-          "name": "4. AU handler - reject with reason",
+          "name": "4. Property handler - reject with reason",
           "event": [
             {
               "listen": "test",
@@ -1128,7 +1132,7 @@
             "header": [
               {
                 "key": "X-Actor-Id",
-                "value": "{{auHandlerId}}"
+                "value": "{{propertyHandlerId}}"
               },
               {
                 "key": "X-Actor-Role",
@@ -1153,7 +1157,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"reason\": \"Damage pre-dates policy start date\"\n}",
+              "raw": "{\n  \"reason\": \"Gradual leak, excluded under the policy wording\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1171,7 +1175,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
-                  "pm.test('decision has reason', () => pm.expect(pm.response.json().decision.reason).to.include('pre-dates'));"
+                  "pm.test('decision has reason', () => pm.expect(pm.response.json().decision.reason).to.include('excluded'));"
                 ]
               }
             }
@@ -1245,28 +1249,28 @@
           }
         },
         {
-          "name": "Unsupported market (422)",
+          "name": "Staff from another region (403)",
           "event": [
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"status is 422\", () => pm.response.to.have.status(422));"
+                  "pm.test(\"status is 403\", () => pm.response.to.have.status(403));"
                 ]
               }
             }
           ],
           "request": {
-            "method": "POST",
+            "method": "GET",
             "header": [
               {
                 "key": "X-Actor-Id",
-                "value": "{{claimantId}}"
+                "value": "{{otherRegionHandlerId}}"
               },
               {
                 "key": "X-Actor-Role",
-                "value": "CLAIMANT"
+                "value": "HANDLER"
               },
               {
                 "key": "Content-Type",
@@ -1274,28 +1278,21 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/api/claims",
+              "raw": "{{baseUrl}}/api/handler/queue",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "api",
-                "claims"
+                "handler",
+                "queue"
               ]
             },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"policyNumber\": \"POL-SG-2026-0042\",\n  \"market\": \"XX\",\n  \"lineOfBusiness\": \"MOTOR\",\n  \"incidentDate\": \"2026-12-01\",\n  \"incidentDescription\": \"Rear-ended at a junction on Orchard Road\",\n  \"incidentDetails\": {\n    \"vehicleReg\": \"SGX1234A\",\n    \"thirdPartyInvolved\": true\n  },\n  \"currency\": \"SGD\",\n  \"claimant\": {\n    \"name\": \"Tan Wei\",\n    \"email\": \"tan.wei@example.com\",\n    \"phone\": \"+65 9123 4567\"\n  }\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
+            "description": "hk-motor-handler-1 belongs to HK; this deployment serves SG (CLAIMS_REGION)."
           }
         },
         {
-          "name": "Invalid body: future incident date, bad currency (400)",
+          "name": "Invalid body: future incident date, no line of business (400)",
           "event": [
             {
               "listen": "test",
@@ -1335,7 +1332,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"policyNumber\": \"POL-SG-2026-0042\",\n  \"market\": \"SG\",\n  \"lineOfBusiness\": \"MOTOR\",\n  \"incidentDate\": \"2099-01-01\",\n  \"incidentDescription\": \"Rear-ended at a junction on Orchard Road\",\n  \"incidentDetails\": {\n    \"vehicleReg\": \"SGX1234A\",\n    \"thirdPartyInvolved\": true\n  },\n  \"currency\": \"sgd\",\n  \"claimant\": {\n    \"name\": \"Tan Wei\",\n    \"email\": \"tan.wei@example.com\",\n    \"phone\": \"+65 9123 4567\"\n  }\n}",
+              "raw": "{\n  \"policyNumber\": \"POL-SG-2026-0042\",\n  \"incidentDate\": \"2099-01-01\",\n  \"incidentDescription\": \"Rear-ended at a junction on Orchard Road\",\n  \"incidentDetails\": {\n    \"vehicleReg\": \"SGX1234A\",\n    \"thirdPartyInvolved\": true\n  },\n  \"claimant\": {\n    \"name\": \"Tan Wei\",\n    \"email\": \"tan.wei@example.com\",\n    \"phone\": \"+65 9123 4567\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1405,7 +1402,7 @@
             "header": [
               {
                 "key": "X-Actor-Id",
-                "value": "{{auHandlerId}}"
+                "value": "{{propertyHandlerId}}"
               },
               {
                 "key": "X-Actor-Role",
@@ -1428,7 +1425,7 @@
                 "assign"
               ]
             },
-            "description": "The AU claim is already REJECTED, so any further pick-up is refused by the state machine."
+            "description": "The property claim is already REJECTED, so any further pick-up is refused by the state machine."
           }
         },
         {
@@ -1473,7 +1470,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"policyNumber\": \"POL-SG-2026-0042\",\n  \"market\": \"SG\",\n  \"lineOfBusiness\": \"MOTOR\",\n  \"incidentDate\": \"2026-12-01\",\n  \"incidentDescription\": \"Rear-ended at a junction on Orchard Road\",\n  \"incidentDetails\": {\n    \"vehicleReg\": \"SGX1234A\",\n    \"thirdPartyInvolved\": true\n  },\n  \"currency\": \"SGD\",\n  \"claimant\": {\n    \"name\": \"Tan Wei\",\n    \"email\": \"tan.wei@example.com\",\n    \"phone\": \"+65 9123 4567\"\n  }\n}",
+              "raw": "{\n  \"policyNumber\": \"POL-SG-2026-0042\",\n  \"lineOfBusiness\": \"MOTOR\",\n  \"incidentDate\": \"2026-12-01\",\n  \"incidentDescription\": \"Rear-ended at a junction on Orchard Road\",\n  \"incidentDetails\": {\n    \"vehicleReg\": \"SGX1234A\",\n    \"thirdPartyInvolved\": true\n  },\n  \"claimant\": {\n    \"name\": \"Tan Wei\",\n    \"email\": \"tan.wei@example.com\",\n    \"phone\": \"+65 9123 4567\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1500,7 +1497,7 @@
             "header": [
               {
                 "key": "X-Actor-Id",
-                "value": "{{auHandlerId}}"
+                "value": "{{propertyHandlerId}}"
               },
               {
                 "key": "X-Actor-Role",
@@ -1523,7 +1520,7 @@
                 "assign"
               ]
             },
-            "description": "AU property handler cannot take an SG motor claim."
+            "description": "An SG property handler cannot take an SG motor claim."
           }
         },
         {
@@ -1598,14 +1595,14 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/api/teams/AU-PROPERTY/workload",
+              "raw": "{{baseUrl}}/api/teams/SG-PROPERTY/workload",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "api",
                 "teams",
-                "AU-PROPERTY",
+                "SG-PROPERTY",
                 "workload"
               ]
             }

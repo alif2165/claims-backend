@@ -10,12 +10,13 @@ MANAGER=(-H "X-Actor-Id: sg-motor-manager" -H "X-Actor-Role: MANAGER")
 JSON=(-H "Content-Type: application/json")
 step() { printf '\n\033[1m== %s\033[0m\n' "$1"; }
 
-step "1. Claimant reports a motor claim in Singapore"
+step "1. Claimant reports a motor claim (this deployment serves region SG)"
+curl -s "$BASE/actuator/info" | jq .
 CLAIM=$(curl -s "${CLAIMANT[@]}" "${JSON[@]}" -X POST "$BASE/api/claims" -d '{
-  "policyNumber": "POL-SG-2026-0042", "market": "SG", "lineOfBusiness": "MOTOR",
+  "policyNumber": "POL-SG-2026-0042", "lineOfBusiness": "MOTOR",
   "incidentDate": "2026-12-01", "incidentDescription": "Rear-ended at a junction on Orchard Road",
   "incidentDetails": {"vehicleReg": "SGX1234A", "thirdPartyInvolved": true},
-  "currency": "SGD", "claimant": {"name": "Tan Wei", "email": "tan.wei@example.com"}}')
+  "claimant": {"name": "Tan Wei", "email": "tan.wei@example.com"}}')
 echo "$CLAIM" | jq .
 ID=$(echo "$CLAIM" | jq -r .id)
 
@@ -39,7 +40,7 @@ curl -s "${HANDLER[@]}" "${JSON[@]}" -X POST "$BASE/api/claims/$ID/settle" -d '{
 
 step "6. Manager: team workload and outstanding exposure"
 curl -s "${MANAGER[@]}" "$BASE/api/teams/SG-MOTOR/workload" | jq .
-curl -s "${MANAGER[@]}" "$BASE/api/exposure?groupBy=market" | jq .
+curl -s "${MANAGER[@]}" "$BASE/api/exposure?groupBy=lineOfBusiness" | jq .
 
 step "7. Claimant answers the request"
 curl -s "${CLAIMANT[@]}" "${JSON[@]}" -X POST "$BASE/api/claims/$ID/information-requests/$REQ_ID/response" \
@@ -54,7 +55,7 @@ curl -s "${CLAIMANT[@]}" "$BASE/api/claims/$ID" | jq .
 
 step "10. Manager: performance and exposure after settlement"
 curl -s "${MANAGER[@]}" "$BASE/api/teams/SG-MOTOR/performance" | jq .
-curl -s "${MANAGER[@]}" "$BASE/api/exposure?groupBy=market" | jq .
+curl -s "${MANAGER[@]}" "$BASE/api/exposure?groupBy=lineOfBusiness" | jq .
 
 step "Claimant notifications sent from Kafka events (app logs)"
 echo "docker compose logs app | grep NOTIFY"
