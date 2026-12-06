@@ -87,10 +87,23 @@ docker compose exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-se
 
 What to look for: each claim's events share one key, so they sit on one partition in order (`ClaimReported` → `ClaimAssigned` → ... → `ClaimSettled`/`ClaimRejected`).
 
-## Notifications (the Kafka consumer's output)
+## Application logs: publisher and consumer
 
 ```bash
-docker compose logs app | grep NOTIFY
+docker compose logs -f app | grep -E "KAFKA|NOTIFY"
 ```
+
+For each claim action you should see, in order:
+
+```
+KAFKA PUBLISHED event=ClaimReported claim=CLM-SG-2026-000001 topic=claims.claim-events partition=0 offset=0
+KAFKA CONSUMED  event=ClaimReported claim=CLM-SG-2026-000001 partition=0 offset=0
+NOTIFY claimant=cust-postman claim=CLM-SG-2026-000001 message="We have received your claim ..."
+```
+
+- `KAFKA PUBLISHED` comes from `KafkaClaimEventPublisher` after the broker acknowledged the write (partition/offset prove where it landed). `KAFKA PUBLISH FAILED` would mean the event was lost (see the outbox note in ARCHITECTURE.md).
+- `KAFKA CONSUMED` comes from `ClaimNotificationListener` for every event it reads; the partition/offset match the published line.
+- `NOTIFY` only appears for claimant-facing events (reported, information requested, settled, rejected).
+- Running from the IDE instead of Docker: the same lines appear in the IDE console.
 
 You should see one message per claimant-facing event: claim received, information requested, settled, rejected.
