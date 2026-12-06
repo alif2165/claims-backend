@@ -39,7 +39,7 @@ CREATE TABLE claim (
         CHECK (status IN ('SUBMITTED', 'IN_REVIEW', 'AWAITING_INFORMATION', 'SETTLED', 'REJECTED')),
     team_id              VARCHAR(50)   NOT NULL REFERENCES team (id),
     assigned_handler_id  VARCHAR(50)   REFERENCES staff_member (id),
-    currency             CHAR(3)       NOT NULL,
+    currency             VARCHAR(3)    NOT NULL,
     current_reserve      NUMERIC(15,2) NOT NULL DEFAULT 0 CHECK (current_reserve >= 0),
     settled_amount       NUMERIC(15,2),
     decision_reason      TEXT,

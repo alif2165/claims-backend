@@ -1,0 +1,272 @@
+package com.chubb.apac.claims.claims.domain;
+
+import com.chubb.apac.claims.claims.events.ClaimEvents.ClaimAssigned;
+import com.chubb.apac.claims.claims.events.ClaimEvents.ClaimRejected;
+import com.chubb.apac.claims.claims.events.ClaimEvents.ClaimReported;
+import com.chubb.apac.claims.claims.events.ClaimEvents.ClaimSettled;
+import com.chubb.apac.claims.claims.events.ClaimEvents.InformationProvided;
+import com.chubb.apac.claims.claims.events.ClaimEvents.InformationRequested;
+import com.chubb.apac.claims.claims.events.ClaimEvents.ReserveChanged;
+import com.chubb.apac.claims.common.LineOfBusiness;
+import com.chubb.apac.claims.common.Role;
+import com.chubb.apac.claims.common.error.BusinessRuleException;
+import com.chubb.apac.claims.common.error.ForbiddenException;
+import com.chubb.apac.claims.common.error.InvalidTransitionException;
+import com.chubb.apac.claims.common.error.NotFoundException;
+import jakarta.persistence.CascadeType;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.Id;
+import jakarta.persistence.OneToMany;
+import jakarta.persistence.OrderBy;
+import jakarta.persistence.Version;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+import org.springframework.data.domain.AbstractAggregateRoot;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * Aggregate root for a claim. All state changes go through the methods below so
+ * the lifecycle rules, audit history, reserve history and domain events are
+ * always applied together, inside one DB transaction.
+ *
+ * Events are registered via AbstractAggregateRoot and published by Spring Data
+ * when the repository saves the aggregate.
+ */
+@Entity
+public class Claim extends AbstractAggregateRoot<Claim> {
+
+    @Id
+    private UUID id;
+    private String claimNumber;
+    private String policyNumber;
+    private String claimantId;
+    private String market;
+    @Enumerated(EnumType.STRING)
+    private LineOfBusiness lineOfBusiness;
+    private LocalDate incidentDate;
+    private String incidentDescription;
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(columnDefinition = "jsonb")
+    private Map<String, Object> incidentDetails;
+    @Enumerated(EnumType.STRING)
+    private ClaimStatus status;
+    private String teamId;
+    private String assignedHandlerId;
+    private String currency;
+    private BigDecimal currentReserve;
+    private BigDecimal settledAmount;
+    private String decisionReason;
+    private Instant reportedAt;
+    private Instant assignedAt;
+    private Instant decidedAt;
+
+    /** Optimistic lock: two handlers picking up the same claim -> second commit fails. */
+    @Version
+    private long version;
+
+    @OneToMany(mappedBy = "claim", cascade = CascadeType.ALL, orphanRemoval = true)
+    @OrderBy("requestedAt")
+    private List<InformationRequest> informationRequests = new ArrayList<>();
+
+    @OneToMany(mappedBy = "claim", cascade = CascadeType.ALL, orphanRemoval = true)
+    @OrderBy("occurredAt")
+    private List<ClaimStatusHistory> statusHistory = new ArrayList<>();
+
+    @OneToMany(mappedBy = "claim", cascade = CascadeType.ALL, orphanRemoval = true)
+    @OrderBy("occurredAt")
+    private List<ReserveMovement> reserveMovements = new ArrayList<>();
+
+    protected Claim() {
+    }
+
+    // ---------------------------------------------------------------- creation
+
+    public static Claim report(String claimNumber, String claimantId, String policyNumber, String market,
+                               LineOfBusiness lineOfBusiness, LocalDate incidentDate, String incidentDescription,
+                               Map<String, Object> incidentDetails, String currency, String teamId, Instant now) {
+        if (incidentDate.isAfter(LocalDate.ofInstant(now, java.time.ZoneOffset.UTC))) {
+            throw new BusinessRuleException("Incident date cannot be in the future");
+        }
+        Claim claim = new Claim();
+        claim.id = UUID.randomUUID();
+        claim.claimNumber = claimNumber;
+        claim.claimantId = claimantId;
+        claim.policyNumber = policyNumber;
+        claim.market = market;
+        claim.lineOfBusiness = lineOfBusiness;
+        claim.incidentDate = incidentDate;
+        claim.incidentDescription = incidentDescription;
+        claim.incidentDetails = incidentDetails;
+        claim.currency = currency;
+        claim.teamId = teamId;
+        claim.currentReserve = BigDecimal.ZERO;
+        claim.reportedAt = now;
+        claim.status = ClaimStatus.SUBMITTED;
+        claim.statusHistory.add(new ClaimStatusHistory(claim, null, ClaimStatus.SUBMITTED, claimantId,
+                Role.CLAIMANT, "Claim reported", now));
+        claim.registerEvent(new ClaimReported(UUID.randomUUID(), claim.id, claimNumber, claimantId, now,
+                claimantId, market, lineOfBusiness, teamId));
+        return claim;
+    }
+
+    // ------------------------------------------------------------- handler actions
+
+    /** Handler picks up an unassigned claim from their own team's queue. */
+    public void assignTo(String handlerId, String handlerTeamId, Instant now) {
+        if (!teamId.equals(handlerTeamId)) {
+            throw new ForbiddenException("Claim belongs to team " + teamId + ", handler is in " + handlerTeamId);
+        }
+        if (assignedHandlerId != null) {
+            throw new InvalidTransitionException("Claim " + claimNumber + " is already assigned");
+        }
+        transitionTo(ClaimStatus.IN_REVIEW, handlerId, Role.HANDLER, "Picked up by " + handlerId, now);
+        this.assignedHandlerId = handlerId;
+        this.assignedAt = now;
+        registerEvent(new ClaimAssigned(UUID.randomUUID(), id, claimNumber, handlerId, now, handlerId));
+    }
+
+    public InformationRequest requestInformation(String handlerId, String question, Instant now) {
+        requireAssignedHandler(handlerId);
+        transitionTo(ClaimStatus.AWAITING_INFORMATION, handlerId, Role.HANDLER, question, now);
+        InformationRequest request = new InformationRequest(this, handlerId, question, now);
+        informationRequests.add(request);
+        registerEvent(new InformationRequested(UUID.randomUUID(), id, claimNumber, handlerId, now, claimantId,
+                request.getId(), question));
+        return request;
+    }
+
+    /** Reserve = handler's current estimate of what this claim will cost. Drives exposure. */
+    public void setReserve(String handlerId, BigDecimal amount, String reason, Instant now) {
+        requireAssignedHandler(handlerId);
+        if (status.isTerminal()) {
+            throw new InvalidTransitionException("Cannot change reserve on a " + status + " claim");
+        }
+        if (amount.signum() < 0) {
+            throw new BusinessRuleException("Reserve cannot be negative");
+        }
+        changeReserve(amount, handlerId, reason, now);
+    }
+
+    /** Decision: pay the claim. Releases the reserve, since liability is now paid, not outstanding. */
+    public void settle(String handlerId, BigDecimal amount, String note, Instant now) {
+        requireAssignedHandler(handlerId);
+        if (amount.signum() <= 0) {
+            throw new BusinessRuleException("Settlement amount must be greater than zero");
+        }
+        transitionTo(ClaimStatus.SETTLED, handlerId, Role.HANDLER, note, now);
+        this.settledAmount = amount;
+        this.decisionReason = note;
+        this.decidedAt = now;
+        changeReserve(BigDecimal.ZERO, handlerId, "Released on settlement", now);
+        registerEvent(new ClaimSettled(UUID.randomUUID(), id, claimNumber, handlerId, now, claimantId, amount,
+                currency));
+    }
+
+    /** Decision: decline the claim. A reason is mandatory because the claimant receives it. */
+    public void reject(String handlerId, String reason, Instant now) {
+        requireAssignedHandler(handlerId);
+        if (reason == null || reason.isBlank()) {
+            throw new BusinessRuleException("A rejection reason is required");
+        }
+        transitionTo(ClaimStatus.REJECTED, handlerId, Role.HANDLER, reason, now);
+        this.decisionReason = reason;
+        this.decidedAt = now;
+        changeReserve(BigDecimal.ZERO, handlerId, "Released on rejection", now);
+        registerEvent(new ClaimRejected(UUID.randomUUID(), id, claimNumber, handlerId, now, claimantId, reason));
+    }
+
+    // ------------------------------------------------------------ claimant actions
+
+    public void provideInformation(String actorClaimantId, UUID requestId, String response, Instant now) {
+        requireOwner(actorClaimantId);
+        InformationRequest request = informationRequests.stream()
+                .filter(r -> r.getId().equals(requestId))
+                .findFirst()
+                .orElseThrow(() -> new NotFoundException("Information request " + requestId + " not found"));
+        if (!request.isOpen()) {
+            throw new InvalidTransitionException("Information request " + requestId + " is already answered");
+        }
+        transitionTo(ClaimStatus.IN_REVIEW, actorClaimantId, Role.CLAIMANT, "Information provided", now);
+        request.answer(response, now);
+        registerEvent(new InformationProvided(UUID.randomUUID(), id, claimNumber, actorClaimantId, now, requestId));
+    }
+
+    // ------------------------------------------------------------------- guards
+
+    public boolean isOwnedBy(String actorClaimantId) {
+        return claimantId.equals(actorClaimantId);
+    }
+
+    private void requireOwner(String actorClaimantId) {
+        if (!isOwnedBy(actorClaimantId)) {
+            throw new ForbiddenException("Claim does not belong to this claimant");
+        }
+    }
+
+    private void requireAssignedHandler(String handlerId) {
+        if (!handlerId.equals(assignedHandlerId)) {
+            throw new ForbiddenException("Only the assigned handler can act on claim " + claimNumber);
+        }
+    }
+
+    /** The single choke point for status changes: validates, audits. */
+    private void transitionTo(ClaimStatus target, String actorId, Role actorRole, String note, Instant now) {
+        if (!status.canTransitionTo(target)) {
+            throw new InvalidTransitionException(
+                    "Claim " + claimNumber + " cannot move from " + status + " to " + target);
+        }
+        statusHistory.add(new ClaimStatusHistory(this, status, target, actorId, actorRole, note, now));
+        this.status = target;
+    }
+
+    private void changeReserve(BigDecimal amount, String actorId, String reason, Instant now) {
+        if (currentReserve.compareTo(amount) == 0) {
+            return;
+        }
+        reserveMovements.add(new ReserveMovement(this, currentReserve, amount, actorId, reason, now));
+        BigDecimal previous = currentReserve;
+        this.currentReserve = amount;
+        registerEvent(new ReserveChanged(UUID.randomUUID(), id, claimNumber, actorId, now, previous, amount,
+                currency));
+    }
+
+    /** Events registered but not yet published (visible to tests in this package). */
+    java.util.Collection<Object> pendingEvents() {
+        return domainEvents();
+    }
+
+    // ------------------------------------------------------------------ getters
+
+    public UUID getId() { return id; }
+    public String getClaimNumber() { return claimNumber; }
+    public String getPolicyNumber() { return policyNumber; }
+    public String getClaimantId() { return claimantId; }
+    public String getMarket() { return market; }
+    public LineOfBusiness getLineOfBusiness() { return lineOfBusiness; }
+    public LocalDate getIncidentDate() { return incidentDate; }
+    public String getIncidentDescription() { return incidentDescription; }
+    public Map<String, Object> getIncidentDetails() { return incidentDetails; }
+    public ClaimStatus getStatus() { return status; }
+    public String getTeamId() { return teamId; }
+    public String getAssignedHandlerId() { return assignedHandlerId; }
+    public String getCurrency() { return currency; }
+    public BigDecimal getCurrentReserve() { return currentReserve; }
+    public BigDecimal getSettledAmount() { return settledAmount; }
+    public String getDecisionReason() { return decisionReason; }
+    public Instant getReportedAt() { return reportedAt; }
+    public Instant getAssignedAt() { return assignedAt; }
+    public Instant getDecidedAt() { return decidedAt; }
+    public List<InformationRequest> getInformationRequests() { return List.copyOf(informationRequests); }
+    public List<ClaimStatusHistory> getStatusHistory() { return List.copyOf(statusHistory); }
+    public List<ReserveMovement> getReserveMovements() { return List.copyOf(reserveMovements); }
+}

@@ -1,0 +1,45 @@
+package com.chubb.apac.claims.claims.events;
+
+import com.chubb.apac.claims.common.LineOfBusiness;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.UUID;
+
+/** The event payloads. Flat records so the JSON on the topic is self-explanatory. */
+public final class ClaimEvents {
+
+    private ClaimEvents() {
+    }
+
+    public record ClaimReported(UUID eventId, UUID claimId, String claimNumber, String actorId, Instant occurredAt,
+                                String claimantId, String market, LineOfBusiness lineOfBusiness, String teamId)
+            implements ClaimEvent {
+    }
+
+    public record ClaimAssigned(UUID eventId, UUID claimId, String claimNumber, String actorId, Instant occurredAt,
+                                String handlerId) implements ClaimEvent {
+    }
+
+    public record InformationRequested(UUID eventId, UUID claimId, String claimNumber, String actorId,
+                                       Instant occurredAt, String claimantId, UUID requestId, String question)
+            implements ClaimEvent {
+    }
+
+    public record InformationProvided(UUID eventId, UUID claimId, String claimNumber, String actorId,
+                                      Instant occurredAt, UUID requestId) implements ClaimEvent {
+    }
+
+    public record ReserveChanged(UUID eventId, UUID claimId, String claimNumber, String actorId, Instant occurredAt,
+                                 BigDecimal previousAmount, BigDecimal newAmount, String currency)
+            implements ClaimEvent {
+    }
+
+    public record ClaimSettled(UUID eventId, UUID claimId, String claimNumber, String actorId, Instant occurredAt,
+                               String claimantId, BigDecimal amount, String currency) implements ClaimEvent {
+    }
+
+    public record ClaimRejected(UUID eventId, UUID claimId, String claimNumber, String actorId, Instant occurredAt,
+                                String claimantId, String reason) implements ClaimEvent {
+    }
+}
