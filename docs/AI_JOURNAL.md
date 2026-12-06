@@ -84,6 +84,30 @@
 **I accepted / challenged / overrode:** _Pending your review_
 **Reasoning:** _Pending_
 
+### AI Journal Entry – 2026-12-06 · Database UI
+**Asked:** Is there a way to view Postgres in a UI to see tables and records?
+**AI Suggested:** Add Adminer to docker-compose (browser UI on :8081, no install), or connect DBeaver/TablePlus to localhost:5433. While testing, Adminer's default IPv6 bind failed in the AI's sandbox, so the AI bound it to 0.0.0.0 explicitly.
+**I accepted / challenged / overrode:** _Pending your review_
+**Reasoning:** _Pending_
+
+### AI Journal Entry – 2026-12-06 · Seeing publisher and consumer logs
+**Asked:** Where and how can I check the logs of the Kafka publisher and consumer?
+**AI Suggested:** Found that successful publishes were only logged at DEBUG (invisible). Added INFO logs: `KAFKA PUBLISHED` (topic/partition/offset on broker ack), `KAFKA CONSUMED` (partition/offset), `KAFKA DUPLICATE skipped`; plus Kafka CLI commands for the topic, consumer-group lag and offsets.
+**I accepted / challenged / overrode:** _Pending your review_
+**Reasoning:** _Pending_
+
+### AI Journal Entry – 2026-12-06 · Module names
+**Asked:** Give proper names to the modules in ARCHITECTURE.md (service boundaries).
+**AI Suggested:** Business names in the docs (Claims Management, Workload & Exposure Reporting, Claimant Notifications, Reference Data) with a responsibility/dependency table and a fixed diagram; Java package names left unchanged (renaming offered as a separate refactor).
+**I accepted / challenged / overrode:** _Pending your review_
+**Reasoning:** _Pending_
+
+### AI Journal Entry – 2026-12-06 · Probing how the system works
+**Asked:** When and where is Kafka used? Does creating a claim send an event? Where in the code are events sent? What does Postman request 8 do? What are 17 and 18 for? Is only open-claim liability counted?
+**AI Suggested:** Explanations with file/line references: events registered on the aggregate, published after commit by `KafkaClaimEventPublisher` (line 55), consumed by `ClaimNotificationListener`; request 8 is a deliberate 409 (no settle while awaiting information); 17/18 are exposure by team and by line of business; exposure counts only open claims (settled = paid, rejected = owed nothing). Noted "paid/incurred" totals are not built.
+**I accepted / challenged / overrode:** _Pending your review_
+**Reasoning:** _Pending_
+
 ### AI Journal Entry – 2026-12-06 · Multi-region: one codebase, deployed per region
 **Asked:** How are we handling multiple markets/regions? Then: I want generic code, but separate infrastructure for every region; the app gets a region property at startup (e.g. MY) and wherever we deploy, we set the region.
 **AI Suggested:** (First explained the shared-deployment design and its gaps, incl. data residency.) Then implemented: required `CLAIMS_REGION` with a region→currency catalogue, startup fails if missing/unknown; report request no longer takes market/currency (stamped from the region); `StaffDirectory` rejects staff from other regions (403); claim lookups, "my claims" and exposure filtered to the region; `region` added to the Kafka envelope for a future group-level consumer; startup log + `/actuator/info`. Kept the V2 seed (all regions' teams in every DB) to avoid editing an applied migration; flagged region-parameterised seed as next step. Verified SG and MY deployments, 43 tests, Postman 35/35.
