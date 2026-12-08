@@ -255,6 +255,43 @@ class ClaimsIntegrationTest {
     }
 
     @Test
+    void managerReassignsAStuckClaimAndClaimantCanWithdrawIt() throws Exception {
+        String claimant = "it-wd-" + UUID.randomUUID().toString().substring(0, 8);
+        givenPolicy(claimant, "MOTOR", "THEFT");
+        String claimId = call(HttpMethod.POST, "/api/claims", claimant, "CLAIMANT", reportBody("MOTOR", "THEFT"),
+                HttpStatus.CREATED).get("id").asText();
+        call(HttpMethod.POST, "/api/claims/" + claimId + "/assign", "sg-motor-handler-1", "HANDLER", null,
+                HttpStatus.OK);
+
+        // Only a manager of the team can reassign, and only to a handler in the team
+        call(HttpMethod.POST, "/api/claims/" + claimId + "/reassign", "sg-motor-handler-2", "HANDLER",
+                Map.of("handlerId", "sg-motor-handler-2"), HttpStatus.FORBIDDEN);
+        call(HttpMethod.POST, "/api/claims/" + claimId + "/reassign", "sg-property-manager", "MANAGER",
+                Map.of("handlerId", "sg-motor-handler-2"), HttpStatus.FORBIDDEN);
+        call(HttpMethod.POST, "/api/claims/" + claimId + "/reassign", "sg-motor-manager", "MANAGER",
+                Map.of("handlerId", "sg-property-handler-1"), HttpStatus.UNPROCESSABLE_ENTITY);
+        JsonNode moved = call(HttpMethod.POST, "/api/claims/" + claimId + "/reassign", "sg-motor-manager", "MANAGER",
+                Map.of("handlerId", "sg-motor-handler-2", "reason", "Handler 1 on leave"), HttpStatus.OK);
+        assertThat(moved.get("assignedHandlerId").asText()).isEqualTo("sg-motor-handler-2");
+
+        // The new handler can act; the old one can't
+        call(HttpMethod.PUT, "/api/claims/" + claimId + "/reserve", "sg-motor-handler-1", "HANDLER",
+                Map.of("amount", 1000), HttpStatus.FORBIDDEN);
+        call(HttpMethod.PUT, "/api/claims/" + claimId + "/reserve", "sg-motor-handler-2", "HANDLER",
+                Map.of("amount", 1000), HttpStatus.OK);
+
+        // Claimant withdraws: terminal, reserve released, claimant told
+        JsonNode withdrawn = call(HttpMethod.POST, "/api/claims/" + claimId + "/withdraw", claimant, "CLAIMANT",
+                Map.of("reason", "Found the car"), HttpStatus.OK);
+        assertThat(withdrawn.get("status").asText()).isEqualTo("WITHDRAWN");
+        assertThat(db.queryForObject("SELECT current_reserve FROM claim WHERE id = ?::uuid",
+                java.math.BigDecimal.class, claimId)).isEqualByComparingTo("0");
+        call(HttpMethod.POST, "/api/claims/" + claimId + "/withdraw", claimant, "CLAIMANT", null,
+                HttpStatus.CONFLICT);
+        verify(notifications, timeout(15_000)).send(eq(claimant), contains("CLM-SG-"), contains("withdrawn"));
+    }
+
+    @Test
     void databaseDisplaysTimesInTheRegionsLocalTimezone() {
         String setting = db.queryForObject("""
                 SELECT array_to_string(setconfig, ',') FROM pg_db_role_setting

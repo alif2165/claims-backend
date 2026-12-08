@@ -44,4 +44,13 @@ public final class ClaimEvents {
     public record ClaimRejected(UUID eventId, UUID claimId, String claimNumber, String actorId, Instant occurredAt,
                                 String claimantId, String reasonCode, String reason) implements ClaimEvent {
     }
+
+    /** A manager moved the claim to another handler (previousHandlerId is null if it was unassigned). */
+    public record ClaimReassigned(UUID eventId, UUID claimId, String claimNumber, String actorId, Instant occurredAt,
+                                  String previousHandlerId, String handlerId, String reason) implements ClaimEvent {
+    }
+
+    public record ClaimWithdrawn(UUID eventId, UUID claimId, String claimNumber, String actorId, Instant occurredAt,
+                                 String claimantId, String reason) implements ClaimEvent {
+    }
 }

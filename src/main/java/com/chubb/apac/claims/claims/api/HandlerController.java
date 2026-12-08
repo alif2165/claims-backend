@@ -1,5 +1,6 @@
 package com.chubb.apac.claims.claims.api;
 
+import com.chubb.apac.claims.claims.api.ClaimRequests.Reassign;
 import com.chubb.apac.claims.claims.api.ClaimRequests.Reject;
 import com.chubb.apac.claims.claims.api.ClaimRequests.RequestInformation;
 import com.chubb.apac.claims.claims.api.ClaimRequests.SetReserve;
@@ -53,6 +54,12 @@ public class HandlerController {
     @PostMapping("/api/claims/{claimId}/assign")
     public ClaimSummary pickUp(Actor actor, @PathVariable UUID claimId) {
         return ClaimSummary.of(commands.assign(actor, claimId));
+    }
+
+    /** Manager-only: move a claim to another handler in the team (e.g. the current one is away). */
+    @PostMapping("/api/claims/{claimId}/reassign")
+    public ClaimSummary reassign(Actor actor, @PathVariable UUID claimId, @Valid @RequestBody Reassign body) {
+        return ClaimSummary.of(commands.reassign(actor, claimId, body.handlerId(), body.reason()));
     }
 
     @PostMapping("/api/claims/{claimId}/information-requests")

@@ -10,7 +10,8 @@ import java.util.UUID;
  */
 public sealed interface ClaimEvent permits ClaimEvents.ClaimReported, ClaimEvents.ClaimAssigned,
         ClaimEvents.InformationRequested, ClaimEvents.InformationProvided, ClaimEvents.ReserveChanged,
-        ClaimEvents.ClaimSettled, ClaimEvents.ClaimRejected {
+        ClaimEvents.ClaimSettled, ClaimEvents.ClaimRejected, ClaimEvents.ClaimReassigned,
+        ClaimEvents.ClaimWithdrawn {
 
     UUID eventId();
 

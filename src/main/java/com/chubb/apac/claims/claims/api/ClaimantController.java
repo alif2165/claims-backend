@@ -2,6 +2,7 @@ package com.chubb.apac.claims.claims.api;
 
 import com.chubb.apac.claims.claims.api.ClaimRequests.ProvideInformation;
 import com.chubb.apac.claims.claims.api.ClaimRequests.ReportClaim;
+import com.chubb.apac.claims.claims.api.ClaimRequests.Withdraw;
 import com.chubb.apac.claims.claims.api.ClaimViews.ClaimDetail;
 import com.chubb.apac.claims.claims.api.ClaimViews.ClaimSummary;
 import com.chubb.apac.claims.claims.application.ClaimCommandService;
@@ -49,6 +50,12 @@ public class ClaimantController {
     @GetMapping("/{claimId}")
     public ClaimDetail get(Actor actor, @PathVariable UUID claimId) {
         return queries.getClaim(actor, claimId);
+    }
+
+    @PostMapping("/{claimId}/withdraw")
+    public ClaimSummary withdraw(Actor actor, @PathVariable UUID claimId,
+                                 @Valid @RequestBody(required = false) Withdraw body) {
+        return ClaimSummary.of(commands.withdraw(actor, claimId, body == null ? null : body.reason()));
     }
 
     @PostMapping("/{claimId}/information-requests/{requestId}/response")

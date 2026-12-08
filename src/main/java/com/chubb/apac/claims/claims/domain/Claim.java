@@ -1,12 +1,14 @@
 package com.chubb.apac.claims.claims.domain;
 
 import com.chubb.apac.claims.claims.events.ClaimEvents.ClaimAssigned;
+import com.chubb.apac.claims.claims.events.ClaimEvents.ClaimReassigned;
 import com.chubb.apac.claims.claims.events.ClaimEvents.ClaimRejected;
 import com.chubb.apac.claims.claims.events.ClaimEvents.ClaimReported;
 import com.chubb.apac.claims.claims.events.ClaimEvents.ClaimSettled;
 import com.chubb.apac.claims.claims.events.ClaimEvents.InformationProvided;
 import com.chubb.apac.claims.claims.events.ClaimEvents.InformationRequested;
 import com.chubb.apac.claims.claims.events.ClaimEvents.ReserveChanged;
+import com.chubb.apac.claims.claims.events.ClaimEvents.ClaimWithdrawn;
 import com.chubb.apac.claims.common.LineOfBusiness;
 import com.chubb.apac.claims.common.Role;
 import com.chubb.apac.claims.common.error.BusinessRuleException;
@@ -156,6 +158,39 @@ public class Claim extends AbstractAggregateRoot<Claim> {
         registerEvent(new ClaimAssigned(UUID.randomUUID(), id, claimNumber, handlerId, now, handlerId));
     }
 
+    /**
+     * A manager moves the claim to another handler in the claim's team, e.g. when the current
+     * handler is away. An unassigned claim is assigned (SUBMITTED -> IN_REVIEW); otherwise the
+     * status stays and the move is recorded in the audit trail.
+     */
+    public void reassign(String managerId, String managerTeamId, String newHandlerId, String newHandlerTeamId,
+                         String reason, Instant now) {
+        if (!teamId.equals(managerTeamId)) {
+            throw new ForbiddenException("Claim belongs to team " + teamId + ", manager is in " + managerTeamId);
+        }
+        if (!teamId.equals(newHandlerTeamId)) {
+            throw new BusinessRuleException("Handler " + newHandlerId + " is not in team " + teamId);
+        }
+        if (status.isTerminal()) {
+            throw new InvalidTransitionException("Claim " + claimNumber + " is " + status + " and cannot be reassigned");
+        }
+        if (newHandlerId.equals(assignedHandlerId)) {
+            throw new BusinessRuleException("Claim " + claimNumber + " is already assigned to " + newHandlerId);
+        }
+        String previous = assignedHandlerId;
+        String note = (previous == null ? "Assigned to " : "Reassigned from " + previous + " to ") + newHandlerId
+                + (reason == null || reason.isBlank() ? "" : ": " + reason);
+        if (status == ClaimStatus.SUBMITTED) {
+            transitionTo(ClaimStatus.IN_REVIEW, managerId, Role.MANAGER, note, now);
+        } else {
+            statusHistory.add(new ClaimStatusHistory(this, status, status, managerId, Role.MANAGER, note, now));
+        }
+        this.assignedHandlerId = newHandlerId;
+        this.assignedAt = now;
+        registerEvent(new ClaimReassigned(UUID.randomUUID(), id, claimNumber, managerId, now, previous, newHandlerId,
+                reason));
+    }
+
     public InformationRequest requestInformation(String handlerId, String question, Instant now) {
         requireAssignedHandler(handlerId);
         transitionTo(ClaimStatus.AWAITING_INFORMATION, handlerId, Role.HANDLER, question, now);
@@ -241,6 +276,18 @@ public class Claim extends AbstractAggregateRoot<Claim> {
     }
 
     // ------------------------------------------------------------ claimant actions
+
+    /** The claimant withdraws an open claim. Terminal: reserve released, open requests cancelled. */
+    public void withdraw(String actorClaimantId, String reason, Instant now) {
+        requireOwner(actorClaimantId);
+        String note = reason == null || reason.isBlank() ? "Withdrawn by the claimant" : reason;
+        transitionTo(ClaimStatus.WITHDRAWN, actorClaimantId, Role.CLAIMANT, note, now);
+        informationRequests.forEach(InformationRequest::cancel);
+        this.decisionReason = note;
+        this.decidedAt = now;
+        changeReserve(BigDecimal.ZERO, actorClaimantId, "Released on withdrawal", now);
+        registerEvent(new ClaimWithdrawn(UUID.randomUUID(), id, claimNumber, actorClaimantId, now, claimantId, note));
+    }
 
     public void provideInformation(String actorClaimantId, UUID requestId, String response, Instant now) {
         requireOwner(actorClaimantId);

@@ -44,6 +44,13 @@ public final class ClaimRequests {
     public record RequestInformation(@NotBlank @Size(max = 2000) String question) {
     }
 
+    /** handlerId: a handler in the claim's team. */
+    public record Reassign(@NotBlank @Size(max = 50) String handlerId, @Size(max = 500) String reason) {
+    }
+
+    public record Withdraw(@Size(max = 2000) String reason) {
+    }
+
     public record ProvideInformation(@NotBlank @Size(max = 5000) String response) {
     }
 

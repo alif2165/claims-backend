@@ -86,6 +86,22 @@ public class ClaimCommandService {
         return claims.save(claim);
     }
 
+    public Claim reassign(Actor actor, UUID claimId, String handlerId, String reason) {
+        StaffMember manager = staffDirectory.require(actor, Role.MANAGER);
+        StaffMember handler = staffDirectory.requireHandler(handlerId);
+        Claim claim = load(claimId);
+        claim.reassign(manager.getId(), manager.getTeamId(), handler.getId(), handler.getTeamId(), reason,
+                clock.instant());
+        return claims.save(claim);
+    }
+
+    public Claim withdraw(Actor actor, UUID claimId, String reason) {
+        actor.requireRole(Role.CLAIMANT);
+        Claim claim = load(claimId);
+        claim.withdraw(actor.id(), reason, clock.instant());
+        return claims.save(claim);
+    }
+
     public InformationRequest requestInformation(Actor actor, UUID claimId, String question) {
         StaffMember handler = requireHandler(actor);
         Claim claim = load(claimId);

@@ -53,6 +53,7 @@ public class ClaimNotificationListener {
                     + payload.path("amount").asText() + " " + payload.path("currency").asText() + ".";
             case "ClaimRejected" -> "Your claim " + claimNumber + " was not approved. Reason: "
                     + payload.path("reason").asText();
+            case "ClaimWithdrawn" -> "Your claim " + claimNumber + " has been withdrawn as you requested.";
             default -> null; // internal events (assignment, reserve changes) are not claimant-facing
         };
         if (text != null) {

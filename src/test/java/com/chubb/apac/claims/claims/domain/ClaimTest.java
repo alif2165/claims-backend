@@ -1,7 +1,9 @@
 package com.chubb.apac.claims.claims.domain;
 
 import com.chubb.apac.claims.claims.events.ClaimEvent;
+import com.chubb.apac.claims.claims.events.ClaimEvents.ClaimReassigned;
 import com.chubb.apac.claims.claims.events.ClaimEvents.ClaimRejected;
+import com.chubb.apac.claims.claims.events.ClaimEvents.ClaimWithdrawn;
 import com.chubb.apac.claims.claims.events.ClaimEvents.ClaimReported;
 import com.chubb.apac.claims.claims.events.ClaimEvents.ClaimSettled;
 import com.chubb.apac.claims.common.LineOfBusiness;
@@ -203,6 +205,57 @@ class ClaimTest {
         assertThat(claim.getStatus()).isEqualTo(ClaimStatus.REJECTED);
         assertThat(claim.getInformationRequests()).singleElement()
                 .satisfies(r -> assertThat(r.getStatus()).isEqualTo(InformationRequest.Status.CANCELLED));
+    }
+
+    @Test
+    void managerReassignsToAnotherHandlerInTheTeamAndItIsAudited() {
+        Claim claim = inReview();
+        claim.reassign("sg-motor-manager", TEAM, "sg-motor-handler-2", TEAM, "Handler 1 on leave", NOW);
+
+        assertThat(claim.getAssignedHandlerId()).isEqualTo("sg-motor-handler-2");
+        assertThat(claim.getStatus()).isEqualTo(ClaimStatus.IN_REVIEW);
+        assertThat(claim.getStatusHistory()).last()
+                .satisfies(h -> assertThat(h.getNote()).contains("Reassigned from " + HANDLER));
+        assertThat(claim.pendingEvents()).last().isInstanceOf(ClaimReassigned.class);
+        // The old handler can no longer act
+        assertThatThrownBy(() -> claim.setReserve(HANDLER, BigDecimal.TEN, "x", NOW))
+                .isInstanceOf(ForbiddenException.class);
+    }
+
+    @Test
+    void reassigningAnUnassignedClaimAssignsIt() {
+        Claim claim = newClaim();
+        claim.reassign("sg-motor-manager", TEAM, HANDLER, TEAM, null, NOW);
+        assertThat(claim.getStatus()).isEqualTo(ClaimStatus.IN_REVIEW);
+        assertThat(claim.getAssignedHandlerId()).isEqualTo(HANDLER);
+    }
+
+    @Test
+    void reassignRulesTeamAndOpenClaimsOnly() {
+        assertThatThrownBy(() -> inReview().reassign("hk-motor-manager", "HK-MOTOR", "sg-motor-handler-2", TEAM,
+                null, NOW)).isInstanceOf(ForbiddenException.class);
+        assertThatThrownBy(() -> inReview().reassign("sg-motor-manager", TEAM, "sg-property-handler-1",
+                "SG-PROPERTY", null, NOW)).isInstanceOf(BusinessRuleException.class);
+        Claim settled = inReview();
+        settled.settle(HANDLER, new BigDecimal("1000"), "ok", NOW);
+        assertThatThrownBy(() -> settled.reassign("sg-motor-manager", TEAM, "sg-motor-handler-2", TEAM, null, NOW))
+                .isInstanceOf(InvalidTransitionException.class);
+    }
+
+    @Test
+    void claimantCanWithdrawAnOpenClaim() {
+        Claim claim = inReview();
+        claim.setReserve(HANDLER, new BigDecimal("3000"), "estimate", NOW);
+        claim.requestInformation(HANDLER, "Photos?", NOW);
+
+        assertThatThrownBy(() -> claim.withdraw("someone-else", null, NOW)).isInstanceOf(ForbiddenException.class);
+        claim.withdraw(CLAIMANT, "Settled privately with the other driver", NOW);
+
+        assertThat(claim.getStatus()).isEqualTo(ClaimStatus.WITHDRAWN);
+        assertThat(claim.getCurrentReserve()).isEqualByComparingTo("0");
+        assertThat(claim.getInformationRequests()).allMatch(r -> r.getStatus() == InformationRequest.Status.CANCELLED);
+        assertThat(claim.pendingEvents()).last().isInstanceOf(ClaimWithdrawn.class);
+        assertThatThrownBy(() -> claim.withdraw(CLAIMANT, null, NOW)).isInstanceOf(InvalidTransitionException.class);
     }
 
     @Test

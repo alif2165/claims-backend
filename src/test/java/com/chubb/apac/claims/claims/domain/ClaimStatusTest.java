@@ -14,6 +14,7 @@ import static com.chubb.apac.claims.claims.domain.ClaimStatus.IN_REVIEW;
 import static com.chubb.apac.claims.claims.domain.ClaimStatus.REJECTED;
 import static com.chubb.apac.claims.claims.domain.ClaimStatus.SETTLED;
 import static com.chubb.apac.claims.claims.domain.ClaimStatus.SUBMITTED;
+import static com.chubb.apac.claims.claims.domain.ClaimStatus.WITHDRAWN;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /** Exhaustive: every (from, to) pair is checked against the agreed lifecycle. */
@@ -25,7 +26,10 @@ class ClaimStatusTest {
             "IN_REVIEW->SETTLED",
             "IN_REVIEW->REJECTED",
             "AWAITING_INFORMATION->IN_REVIEW",
-            "AWAITING_INFORMATION->REJECTED");
+            "AWAITING_INFORMATION->REJECTED",
+            "SUBMITTED->WITHDRAWN",
+            "IN_REVIEW->WITHDRAWN",
+            "AWAITING_INFORMATION->WITHDRAWN");
 
     static Stream<Arguments> allPairs() {
         return Arrays.stream(ClaimStatus.values())
@@ -40,9 +44,9 @@ class ClaimStatusTest {
     }
 
     @Test
-    void settledAndRejectedAreTheOnlyTerminalStatuses() {
+    void settledRejectedAndWithdrawnAreTheOnlyTerminalStatuses() {
         assertThat(Arrays.stream(ClaimStatus.values()).filter(ClaimStatus::isTerminal))
-                .containsExactlyInAnyOrder(SETTLED, REJECTED);
+                .containsExactlyInAnyOrder(SETTLED, REJECTED, WITHDRAWN);
         assertThat(ClaimStatus.openStatuses()).containsExactlyInAnyOrder(SUBMITTED, IN_REVIEW, AWAITING_INFORMATION);
     }
 }

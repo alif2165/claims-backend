@@ -2,6 +2,7 @@ package com.chubb.apac.claims.reference;
 
 import com.chubb.apac.claims.common.Actor;
 import com.chubb.apac.claims.common.Role;
+import com.chubb.apac.claims.common.error.BusinessRuleException;
 import com.chubb.apac.claims.common.error.ForbiddenException;
 import org.springframework.stereotype.Service;
 
@@ -20,6 +21,18 @@ public class StaffDirectory {
         this.staff = staff;
         this.teams = teams;
         this.properties = properties;
+    }
+
+    /** Looks up another staff member by id, e.g. the target of a reassignment: must be a handler in this region. */
+    public StaffMember requireHandler(String handlerId) {
+        StaffMember member = staff.findById(handlerId)
+                .filter(s -> s.getRole() == Role.HANDLER)
+                .orElseThrow(() -> new BusinessRuleException("Unknown handler " + handlerId));
+        String staffRegion = teams.findById(member.getTeamId()).map(Team::getMarket).orElse("?");
+        if (!staffRegion.equals(properties.region())) {
+            throw new BusinessRuleException("Handler " + handlerId + " belongs to region " + staffRegion);
+        }
+        return member;
     }
 
     public StaffMember require(Actor actor, Role role) {

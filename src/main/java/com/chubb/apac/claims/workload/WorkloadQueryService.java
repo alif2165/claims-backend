@@ -105,6 +105,7 @@ public class WorkloadQueryService {
                        round(avg(extract(EPOCH FROM c.decided_at - c.assigned_at)) / 3600, 2)::float8 AS avg_pickup_to_decision
                 FROM staff_member s
                 LEFT JOIN claim c ON c.assigned_handler_id = s.id
+                                 AND c.status IN ('SETTLED', 'REJECTED')
                                  AND c.decided_at >= :from AND c.decided_at < :to
                 WHERE s.team_id = :teamId AND s.role = 'HANDLER'
                 GROUP BY s.id, s.name ORDER BY s.id
