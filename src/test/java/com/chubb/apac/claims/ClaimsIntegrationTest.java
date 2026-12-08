@@ -376,6 +376,22 @@ class ClaimsIntegrationTest {
         assertThat(mine.findValuesAsText("policyNumber")).containsExactlyInAnyOrder(first, second);
     }
 
+    @Test
+    void redisIsVisibleInHealthButNotInTheProbes() throws Exception {
+        JsonNode health = json.readTree(http.getForObject("/actuator/health", String.class));
+        assertThat(health.get("status").asText()).isEqualTo("UP");
+        assertThat(health.get("components").get("redis").get("status").asText()).isEqualTo("UP");
+
+        JsonNode readiness = json.readTree(http.getForObject("/actuator/health/readiness", String.class));
+        assertThat(readiness.get("status").asText()).isEqualTo("UP");
+        assertThat(readiness.get("components").has("db")).isTrue();
+        assertThat(readiness.get("components").has("redis")).isFalse();
+
+        JsonNode liveness = json.readTree(http.getForObject("/actuator/health/liveness", String.class));
+        assertThat(liveness.get("status").asText()).isEqualTo("UP");
+        assertThat(liveness.get("components").has("redis")).isFalse();
+    }
+
     // ------------------------------------------------------------------ helpers
 
     /** No market, currency or policy number in the body: the region and the backend's policy lookup decide them. */

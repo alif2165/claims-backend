@@ -26,7 +26,7 @@ The first build downloads Maven dependencies inside the build image, so it takes
 |---|---|
 | API | http://localhost:8080 |
 | Swagger UI | http://localhost:8080/swagger-ui.html |
-| Health | http://localhost:8080/actuator/health |
+| Health | http://localhost:8080/actuator/health (every component, incl. Redis); probes for orchestrators: `/actuator/health/liveness`, `/actuator/health/readiness` (Redis excluded) |
 | Database UI (Adminer) | http://localhost:8081 (System **PostgreSQL**, Server `postgres`, user/password/database `claims`) |
 
 Stop with `docker compose down` (add `-v` to wipe the database).
@@ -94,7 +94,7 @@ Errors are RFC 7807 `application/problem+json`: 400 validation, 401 missing iden
 
 Kafka: every state change is published to `claims.claim-events` (key = claim id).
 
-Policy cache (cache-aside, Redis): a customer's policies are read from Redis (`claims:<region>:policies:holder:<customerId>`); on a miss they come from Postgres and are cached for `CLAIMS_POLICY_CACHE_TTL` (default `30m`). The logs show `POLICY CACHE HIT` / `MISS`. If Redis is down the app reads Postgres and carries on (health stays UP).
+Policy cache (cache-aside, Redis): a customer's policies are read from Redis (`claims:<region>:policies:holder:<customerId>`); on a miss they come from Postgres and are cached for `CLAIMS_POLICY_CACHE_TTL` (default `30m`). The logs show `POLICY CACHE HIT` / `MISS`. If Redis is down the app reads Postgres and carries on: `/actuator/health` shows Redis DOWN for monitoring, while the liveness and readiness probes leave Redis out, so a cache outage never restarts or drains the app.
 
 CORS: browser front ends on the origins in `CLAIMS_CORS_ALLOWED_ORIGINS` (default `http://localhost:3000,http://localhost:5173`) may call `/api/**`, including the `X-Actor-*` headers.
 

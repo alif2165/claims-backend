@@ -171,7 +171,8 @@ flowchart LR
 | Stored as `PolicySnapshot` JSON, not the JPA entity | No Hibernate proxies or lazy collections in the cache; the coverage rules live on the snapshot, so cached and fresh policies behave the same |
 | TTL `CLAIMS_POLICY_CACHE_TTL`, default 30 minutes | There is no policy-change API yet, so the TTL bounds staleness; `PolicyCache.evict(customerId)` is the hook for when policies can change |
 | Customers with no policy are not cached | A policy bought a minute ago is found at once |
-| Redis down → read Postgres, no write-back; 500 ms timeouts; Redis left out of `/actuator/health` | The cache only speeds things up; it must never block a claim or get the app restarted |
+| Redis down → read Postgres, no write-back; 500 ms timeouts | The cache only speeds things up; it must never block a claim |
+| Redis shown in `/actuator/health` (DOWN when unreachable), but left out of the liveness and readiness probes (`/actuator/health/liveness`, `/readiness` = app state + db) | Monitoring and alerts see a cache outage, while orchestrators, which act on the probes, don't restart or drain every instance over it |
 | Key carries the region; one Redis per region | Matches the per-region deployment; a shared Redis would still keep regions apart |
 
 **Trade-off:** a policy cancelled or changed in the database can still look unchanged for up to the TTL. The claim keeps the coverage check it was reported with, and a handler reviews every claim before deciding, so the risk is small. With a real policy system, a policy-changed event would call `evict`.
@@ -285,7 +286,7 @@ I proposed a separate APPROVED state before SETTLED; the decision was to settle 
 110 tests (`./mvnw test`, needs Docker):
 - **Unit:** exhaustive transition matrix; claim rules (payout = loss − excess capped at limit, below-excess, uncovered claims, reason codes); coverage rules (cancelled, outside period, peril not covered, lapsed but in period); which policy a claim falls under (incident date, closest match, ambiguity).
 - **Integration (Testcontainers Postgres + Kafka + Redis, deployed as region SG):** full flow including the 7 events in order on the topic and the claimant notification; concurrent pick-up gives exactly one 200 and one 409; workload/exposure figures and team isolation; staff from another region get 403; the policy decides the outcome (hard checks give 422, an uncovered claim can't be settled and can only be rejected for the reason the check found); reassign and withdraw; staff see only their team's claims; manager views refuse other teams, other regions, non-managers and a handler posing as a manager; policies are served from Redis after the first read (with a TTL) and re-read from Postgres after eviction.
-- **Policy cache:** a hit skips Postgres; a miss loads and caches with the TTL; Redis down or an unreadable entry falls back to Postgres without failing the request.
+- **Policy cache:** a hit skips Postgres; a miss loads and caches with the TTL; Redis down or an unreadable entry falls back to Postgres without failing the request; Redis appears in `/actuator/health` but not in the liveness/readiness probes.
 - **Web layer (`@WebMvcTest`, services mocked):** validation (400), identity (401) and mapping of domain errors to 403/404/409/422 problem+json; CORS preflight.
 - **Notifications:** a redelivered event notifies once; unreadable messages are skipped rather than retried forever.
 - Not done: contract tests, load tests.

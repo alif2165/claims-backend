@@ -132,4 +132,4 @@ docker compose exec redis redis-cli TTL claims:SG:policies:holder:cust-postman  
 docker compose exec redis redis-cli DEL claims:SG:policies:holder:cust-postman   # force the next read from Postgres
 ```
 
-Stop Redis (`docker compose stop redis`) and the API keeps working: policies are read from Postgres and the log shows `POLICY CACHE unavailable`.
+Stop Redis (`docker compose stop redis`) and the API keeps working: policies are read from Postgres and the log shows `POLICY CACHE unavailable`. `/actuator/health` then shows `redis: DOWN` (503) for monitoring, while `/actuator/health/readiness` and `/liveness` stay UP (200), so nothing restarts.
