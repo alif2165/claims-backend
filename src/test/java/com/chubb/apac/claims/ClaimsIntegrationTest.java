@@ -304,6 +304,23 @@ class ClaimsIntegrationTest {
     }
 
     @Test
+    void managerViewsAreOnlyForManagersOfThatTeamInThisRegion() throws Exception {
+        for (String path : List.of("/api/teams/SG-MOTOR/workload", "/api/teams/SG-MOTOR/performance")) {
+            call(HttpMethod.GET, path, "sg-motor-manager", "MANAGER", null, HttpStatus.OK);
+            call(HttpMethod.GET, path, "sg-property-manager", "MANAGER", null, HttpStatus.FORBIDDEN); // other team
+            call(HttpMethod.GET, path, "my-motor-manager", "MANAGER", null, HttpStatus.FORBIDDEN);    // other region
+            call(HttpMethod.GET, path, "sg-motor-handler-1", "HANDLER", null, HttpStatus.FORBIDDEN);  // not a manager
+            call(HttpMethod.GET, path, "cust-1", "CLAIMANT", null, HttpStatus.FORBIDDEN);
+            call(HttpMethod.GET, path, "sg-ghost-manager", "MANAGER", null, HttpStatus.FORBIDDEN);    // unknown id
+        }
+        call(HttpMethod.GET, "/api/exposure", "sg-property-manager", "MANAGER", null, HttpStatus.OK);
+        call(HttpMethod.GET, "/api/exposure", "sg-motor-handler-1", "HANDLER", null, HttpStatus.FORBIDDEN);
+        call(HttpMethod.GET, "/api/exposure", "cust-1", "CLAIMANT", null, HttpStatus.FORBIDDEN);
+        // A handler claiming to be a manager is still refused: the role must match the staff record
+        call(HttpMethod.GET, "/api/exposure", "sg-motor-handler-1", "MANAGER", null, HttpStatus.FORBIDDEN);
+    }
+
+    @Test
     void databaseDisplaysTimesInTheRegionsLocalTimezone() {
         String setting = db.queryForObject("""
                 SELECT array_to_string(setconfig, ',') FROM pg_db_role_setting

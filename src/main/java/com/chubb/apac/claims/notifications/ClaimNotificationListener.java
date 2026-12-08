@@ -35,8 +35,20 @@ public class ClaimNotificationListener {
     }
 
     @KafkaListener(topics = "${claims.events-topic}", groupId = "notifications")
-    public void onClaimEvent(ConsumerRecord<String, String> record) throws IOException {
-        JsonNode envelope = objectMapper.readTree(record.value());
+    public void onClaimEvent(ConsumerRecord<String, String> record) {
+        JsonNode envelope;
+        try {
+            envelope = objectMapper.readTree(record.value());
+        } catch (IOException | IllegalArgumentException e) {
+            // A poison message would otherwise be retried forever and block the partition.
+            log.warn("KAFKA SKIPPED unreadable message partition={} offset={}", record.partition(), record.offset());
+            return;
+        }
+        if (envelope == null || envelope.path("eventId").asText().isEmpty()) {
+            log.warn("KAFKA SKIPPED message without eventId partition={} offset={}", record.partition(),
+                    record.offset());
+            return;
+        }
         log.info("KAFKA CONSUMED event={} claim={} partition={} offset={}", envelope.path("eventType").asText(),
                 envelope.path("claimNumber").asText(), record.partition(), record.offset());
         if (!processedEventIds.add(envelope.path("eventId").asText())) {
