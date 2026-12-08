@@ -16,13 +16,14 @@ The core flow I optimised for: **claimant reports → handler assesses → decis
 
 ## 2. Service boundaries: modular monolith
 
-One deployable Spring Boot app (`claims-backend`) made of four modules. Each module is a top-level Java package and owns one responsibility:
+One deployable Spring Boot app (`claims-backend`) made of five modules. Each module is a top-level Java package and owns one responsibility:
 
 | Module | Package | Responsibility | Talks to |
 |---|---|---|---|
 | **Claims Management** | `claims` | Owns the claim lifecycle: intake, assignment, information requests, reserves, settle/reject. Holds the Claim aggregate and state machine, exposes claimant and handler REST APIs, publishes claim events. | PostgreSQL (read/write, one transaction per command); Kafka (publisher) |
 | **Workload & Exposure Reporting** | `workload` | Manager read side: team workload, handler performance, outstanding liability exposure. | PostgreSQL (read-only SQL over the claims tables) |
 | **Claimant Notifications** | `notifications` | Turns claim events into messages for the claimant (received, information needed, settled, rejected). | Kafka (consumer group `notifications`) |
+| **Policy & Coverage** | `policy` | Policies and the perils they cover (limit and excess per peril). Answers one question for Claims Management: is this incident covered, and up to how much? A local stand-in for the policy administration system. | PostgreSQL (seeded by Flyway); called in-process by Claims Management |
 | **Reference Data** | `reference` | Teams, staff and the region this deployment serves (`CLAIMS_REGION`); used for routing claims and checking who may act. | PostgreSQL (seeded by Flyway) |
 
 Shared plumbing (identity headers, error mapping, clock, OpenAPI) lives in `common` and is not a business module.
@@ -33,12 +34,15 @@ flowchart LR
         claims["Claims Management<br/>(claims)<br/>lifecycle, REST API"]
         workload["Workload & Exposure Reporting<br/>(workload)<br/>manager views"]
         notifications["Claimant Notifications<br/>(notifications)<br/>claimant messages"]
+        policy["Policy & Coverage<br/>(policy)<br/>policies, perils, limits"]
         reference["Reference Data<br/>(reference)<br/>teams, staff, region"]
     end
     pg[("PostgreSQL")]
     kafka[["Kafka topic<br/>claims.claim-events"]]
     claims -- "JPA, one transaction" --> pg
     claims -- "routing, permissions" --> reference
+    claims -- "coverage check (sync)" --> policy
+    policy --> pg
     reference --> pg
     workload -- "read-only SQL" --> pg
     claims -- "events after commit" --> kafka
@@ -105,12 +109,36 @@ erDiagram
     CLAIM ||--o{ INFORMATION_REQUEST : has
     CLAIM ||--o{ CLAIM_STATUS_HISTORY : "audit trail"
     CLAIM ||--o{ RESERVE_MOVEMENT : "liability changes"
+    POLICY ||--o{ POLICY_COVERAGE : "covers (one row per peril)"
+    POLICY ||--o{ CLAIM : "claimed against"
 ```
 
 - **Claim** is the aggregate root; information requests, status history and reserve movements are only changed through it.
 - Motor vs property specifics go in a `jsonb` column (`incident_details`): they are displayed, not queried, so normalising them into subtype tables wasn't worth it.
 - **Reserve** = the handler's current estimate of what the claim will cost. **Outstanding exposure = sum of reserves on open claims.** Settle/reject release the reserve. Every change is a `reserve_movement` row, so exposure can be explained, not just reported.
-- `claim.version` gives optimistic locking. Policy number is free text (no policy system in scope).
+- `claim.version` gives optimistic locking.
+- **Policy** is its own aggregate: a policy owns its coverages, one row per peril, unique on `(policy_id, peril)`. No row for a peril means it is not covered. A claim references the policy by id (no JPA link across modules) and stores a **snapshot of the coverage check** taken at report time (verdict, issues, limit, excess), so a later policy change can't silently change an open claim.
+
+## 3a. Coverage: how the policy decides settle or reject
+
+A claim names a **peril** (cause of loss). The policy says which perils it covers and, for each, a **limit** (max payout) and an **excess** (the part the customer pays).
+
+| Line of business | Perils |
+|---|---|
+| MOTOR | ACCIDENTAL_DAMAGE, THEFT, THIRD_PARTY |
+| PROPERTY | FIRE, FLOOD, THEFT, ACCIDENTAL_DAMAGE |
+
+**At report (first notice of loss):**
+- *Hard checks, 422:* the policy exists, belongs to this region, is held by the claimant, and the peril fits its line of business. The policy (not the request) decides the line of business, routing team and currency.
+- *Coverage check, recorded not enforced:* `POLICY_CANCELLED`, `OUTSIDE_POLICY_PERIOD`, `PERIL_NOT_COVERED`. All issues are collected, and the claim is flagged `COVERED` or `NOT_COVERED`. The incident is always on record.
+
+**At decision (handler decides, system enforces):**
+- **Settle:** the handler enters the **assessed loss**; the system computes **payout = min(assessed loss − excess, limit)**. Refused (422) if the claim isn't covered, or if the loss doesn't exceed the excess.
+- **Reject:** needs a reason code. `POLICY_CANCELLED`, `OUTSIDE_POLICY_PERIOD` and `PERIL_NOT_COVERED` must match the coverage check, so a covered claim can't be declined as "not covered". `BELOW_EXCESS` (loss within the excess) and `OTHER` (a note is required) cover the rest. The claimant gets the code and its wording.
+
+Example: SG-PROP-0001 covers FIRE (limit 500,000, excess 1,000) but not FLOOD. A fire assessed at 600,000 pays 500,000; a flood claim can only be rejected as `PERIL_NOT_COVERED`.
+
+**Why not auto-reject uncovered claims:** insurers record every incident and have a person confirm coverage before declining (complaints and regulators look at declines). The system still makes it impossible to pay what the policy doesn't allow. Auto-decline for clear-cut cases is a later step.
 
 ## 4. Claims lifecycle
 
@@ -120,8 +148,8 @@ stateDiagram-v2
     SUBMITTED --> IN_REVIEW: handler picks up
     IN_REVIEW --> AWAITING_INFORMATION: handler requests info
     AWAITING_INFORMATION --> IN_REVIEW: claimant responds
-    IN_REVIEW --> SETTLED: handler settles (amount > 0)
-    IN_REVIEW --> REJECTED: handler rejects (reason required)
+    IN_REVIEW --> SETTLED: handler settles (covered, loss above excess)
+    IN_REVIEW --> REJECTED: handler rejects (reason code)
     SETTLED --> [*]
     REJECTED --> [*]
 ```
@@ -132,7 +160,9 @@ stateDiagram-v2
 | Only a handler in the claim's team can pick it up | `Claim.assignTo` |
 | Only the assigned handler can request info / reserve / decide | `Claim.requireAssignedHandler` |
 | Only the claimant who owns the claim can answer, once | `Claim.provideInformation` |
-| Reject needs a reason; settle needs amount > 0 | `Claim.reject` / `Claim.settle` |
+| Settle only if covered; payout = min(loss − excess, limit) | `Claim.settle` |
+| Reject needs a reason code that matches the coverage check | `Claim.reject` |
+| Coverage rules (cancelled, period, peril) | `Policy.checkCoverage` |
 | Every transition is audited and emits an event | `Claim.transitionTo` (single choke point) |
 | Two handlers can't both pick up | `@Version` → 409 |
 
@@ -149,6 +179,8 @@ I proposed a separate APPROVED state before SETTLED; the decision was to settle 
 | | Consumer: Claimant Notifications (group `notifications`); dedupes on eventId |
 
 - **Publish after commit** (`@TransactionalEventListener(AFTER_COMMIT)`): consumers never see an event for a rolled-back change. **Accepted gap:** a crash between commit and send loses the event. Fix: transactional outbox.
+- The **coverage check is synchronous** (an in-process call to Policy & Coverage today): the claimant is told at once if the policy isn't theirs. If the policy system were separate, this would be a REST call with a timeout and circuit breaker, falling back to "record the claim, check coverage later".
+- `ClaimReported` carries the policy number, peril and coverage verdict; `ClaimSettled` carries the assessed loss, excess and payout; `ClaimRejected` carries the reason code.
 - Producer `acks=all` + idempotence. Per-claim ordering via the key (asserted in the integration test).
 - With workload served by SQL (below), Kafka currently has one consumer. Its value is as the integration point: reporting, fraud or payments can subscribe without changing Claims Management.
 
@@ -171,6 +203,8 @@ I proposed a separate APPROVED state before SETTLED; the decision was to settle 
 - Staff belong to exactly one region and can only use that region's deployment.
 - Staff can view any claim; managers see their own team's workload/performance and portfolio-wide exposure.
 - A claim can only be rejected from IN_REVIEW (not while awaiting information).
+- Policies: the holder is identified by the claimant's id; a CANCELLED policy is treated as void (no cancellation date modelled); a LAPSED policy still covers incidents inside its period; one limit and one excess per peril, per claim (no annual aggregate limits); the claim's currency is the policy's.
+- Claims reported before the policy module existed have no coverage check; they can be rejected but not settled.
 
 ## 8. Not built (and why)
 
@@ -178,7 +212,8 @@ I proposed a separate APPROVED state before SETTLED; the decision was to settle 
 |---|---|
 | Real authentication / authorisation | Infrastructure, not domain; the resolver is the seam to swap in JWT |
 | Document / photo upload | Needs blob storage; requests are text for now |
-| Policy validation, payments, fraud checks | External systems |
+| Policy administration (issuing, premiums, endorsements, renewals), payments, fraud checks | External systems; `policy` is a small read-only stand-in for coverage decisions |
+| Auto-decline of uncovered claims, annual aggregate limits, multiple insured items per policy | Kept the handler in the loop; cut for time |
 | APPROVED state, authority limits, withdraw, reopen, reassign | Cut for time (decisions in journal) |
 | SLA timers / escalation, auto-close when the claimant doesn't respond | Scheduler + rules; next after the outbox |
 | Transactional outbox, DLQ, schema registry | Agreed trade-off for the time box |
@@ -193,15 +228,16 @@ I proposed a separate APPROVED state before SETTLED; the decision was to settle 
 5. **Workload projection from Kafka** (or a read replica) so dashboards stop touching the write DB; then extract Claimant Notifications and Workload & Exposure Reporting as services with circuit breakers, on Kubernetes.
 6. DLQ + retry policy on consumers; persistent dedupe store.
 7. **Group-level view across regions:** a central consumer of each region's events for APAC-wide exposure; region-parameterised seed data.
-8. Upgrade to Spring Boot 4.x (3.5's open-source support ended June 2026).
+8. **Real policy system integration:** replace the local `policy` tables with a REST client to the policy administration system (timeout, circuit breaker, cached fallback); add aggregate limits per policy year.
+9. Upgrade to Spring Boot 4.x (3.5's open-source support ended June 2026).
 
 ## 10. Tests
 
-43 tests (`./mvnw test`, needs Docker):
-- **Unit:** exhaustive transition matrix; aggregate rules.
-- **Integration (Testcontainers Postgres + Kafka, deployed as region SG):** full flow including the 7 events in order on the topic and the claimant notification; concurrent pick-up gives exactly one 200 and one 409; workload/exposure figures and team isolation; staff from another region get 403.
+54 tests (`./mvnw test`, needs Docker):
+- **Unit:** exhaustive transition matrix; claim rules (payout = loss − excess capped at limit, below-excess, uncovered claims, reason codes); coverage rules (cancelled, outside period, peril not covered, lapsed but in period).
+- **Integration (Testcontainers Postgres + Kafka, deployed as region SG):** full flow including the 7 events in order on the topic and the claimant notification; concurrent pick-up gives exactly one 200 and one 409; workload/exposure figures and team isolation; staff from another region get 403; the policy decides the outcome (hard checks give 422, an uncovered claim can't be settled and can only be rejected for the reason the check found).
 - Not done: controller slice tests, contract tests, load tests.
 
 ## 11. How AI was used
 
-AI (Claude) drafted the architecture options, wrote most of the code and tests, and ran them. I set the process (phased, approval-gated), made the scoping calls, challenged the monolith recommendation, and overrode two recommendations (direct SQL instead of a Kafka projection; no APPROVED state). Details in [AI_JOURNAL.md](AI_JOURNAL.md). Commits carry a `Co-Authored-By: Claude` trailer.
+AI (Claude) drafted the architecture options, wrote most of the code and tests, and ran them. I set the process (phased, approval-gated), made the scoping calls, challenged the monolith recommendation, and overrode two recommendations (direct SQL instead of a Kafka projection; no APPROVED state). After the first build I spotted that the design had no policy or coverage and asked for it: the AI proposed the Policy & Coverage module, I added theft and accidental damage to motor, and chose "handler decides, system enforces" over auto-reject. Details in [AI_JOURNAL.md](AI_JOURNAL.md). Commits carry a `Co-Authored-By: Claude` trailer.

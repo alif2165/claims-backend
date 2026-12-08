@@ -30,8 +30,8 @@ Useful queries:
 
 ```sql
 -- Latest claims
-SELECT claim_number, status, market, line_of_business AS lob, assigned_handler_id AS handler,
-       current_reserve AS reserve, settled_amount AS settled, reported_at
+SELECT claim_number, status, market, line_of_business AS lob, peril, coverage_verdict AS coverage,
+       assigned_handler_id AS handler, current_reserve AS reserve, settled_amount AS settled, reported_at
 FROM claim ORDER BY reported_at DESC LIMIT 10;
 
 -- Audit trail for one claim (replace the claim number)
@@ -52,6 +52,16 @@ FROM reserve_movement m JOIN claim c ON c.id = m.claim_id ORDER BY m.occurred_at
 SELECT market, currency, count(*) AS open_claims, sum(current_reserve) AS outstanding
 FROM claim WHERE status IN ('SUBMITTED', 'IN_REVIEW', 'AWAITING_INFORMATION')
 GROUP BY market, currency;
+
+-- Policies and what each covers (seeded for cust-postman)
+SELECT p.policy_number, p.status, p.effective_from, p.effective_to, pc.peril, pc.coverage_limit, pc.excess
+FROM policy p JOIN policy_coverage pc ON pc.policy_id = p.id
+WHERE p.market = 'SG' ORDER BY p.policy_number, pc.peril;
+
+-- Coverage check and decision per claim: payout = min(assessed_loss - excess, limit)
+SELECT claim_number, policy_number, peril, coverage_verdict, coverage_issues, coverage_limit, coverage_excess,
+       assessed_loss, settled_amount, decision_code, status
+FROM claim ORDER BY reported_at DESC LIMIT 10;
 
 -- Seeded reference data and applied migrations
 SELECT * FROM team ORDER BY id;

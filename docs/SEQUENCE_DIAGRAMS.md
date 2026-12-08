@@ -10,6 +10,7 @@ Participants used below:
 | API | `ClaimantController`, `HandlerController`, `WorkloadController` (+ `ActorArgumentResolver`, `ApiExceptionHandler`) |
 | Command / Query service | `ClaimCommandService`, `ClaimQueryService`, `WorkloadQueryService` |
 | StaffDirectory | role + staff id + same-region check |
+| PolicyService / Policy | policy lookup + hard checks; `Policy.checkCoverage` (cancelled, period, peril) |
 | Claim | the aggregate: state machine, guards, history, reserve, events |
 | Publisher | `KafkaClaimEventPublisher` (`@TransactionalEventListener(AFTER_COMMIT)`) |
 | Notifications | `ClaimNotificationListener` → `NotificationSender` |
@@ -28,8 +29,10 @@ sequenceDiagram
     actor M as Manager
     participant S as Claims Backend (region SG)
 
-    C->>S: POST /api/claims (report incident)
-    S-->>C: 201 claim number, SUBMITTED
+    C->>S: GET /api/policies/mine
+    S-->>C: my policies and the perils each covers
+    C->>S: POST /api/claims (policy, peril, incident)
+    S-->>C: 201 claim number, SUBMITTED, COVERED or NOT_COVERED (422 if not their policy)
     S--)C: notification "We have received your claim"
     H->>S: GET /api/handler/queue
     S-->>H: unassigned claims for my team, oldest first
@@ -42,13 +45,13 @@ sequenceDiagram
     S--)C: notification "We need more information: ..."
     C->>S: POST .../information-requests/{reqId}/response
     S-->>C: 200 IN_REVIEW
-    alt settle
-        H->>S: POST /api/claims/{id}/settle
-        S-->>H: 200 SETTLED
+    alt covered and loss above excess
+        H->>S: POST /api/claims/{id}/settle (assessed loss)
+        S-->>H: 200 SETTLED, payout = min(loss - excess, limit)
         S--)C: notification "settled for 4200 SGD"
-    else reject
-        H->>S: POST /api/claims/{id}/reject
-        S-->>H: 200 REJECTED
+    else not covered, or loss within excess
+        H->>S: POST /api/claims/{id}/reject (reason code)
+        S-->>H: 200 REJECTED (422 if the code doesn't match the coverage check)
         S--)C: notification "not approved. Reason: ..."
     end
     C->>S: GET /api/claims/{id}
@@ -69,6 +72,7 @@ sequenceDiagram
     actor C as Claimant
     participant API as ClaimantController
     participant Cmd as ClaimCommandService
+    participant Pol as PolicyService / Policy
     participant Teams as TeamRepository
     participant Claim as Claim (aggregate)
     participant DB as PostgreSQL
@@ -76,21 +80,26 @@ sequenceDiagram
     participant K as Kafka (claims.claim-events)
     participant N as ClaimNotificationListener
 
-    C->>API: POST /api/claims {policyNumber, lineOfBusiness, incidentDate, description, details, claimant}
+    C->>API: POST /api/claims {policyNumber, peril, incidentDate, description, details, claimant}
     API->>API: resolve Actor from headers (401 if missing), validate body (400)
     API->>Cmd: report(actor, request)
     Note over Cmd: BEGIN transaction
     Cmd->>Cmd: require role CLAIMANT (403)
-    Cmd->>Teams: findByMarketAndLineOfBusiness(CLAIMS_REGION, lob)
+    Cmd->>Pol: requireClaimablePolicy(policyNumber, claimant, region, peril)
+    Pol-->>Cmd: 422 if unknown, other region, not the holder, or peril doesn't fit the line of business
+    Pol-->>Cmd: policy (line of business, currency, coverages)
+    Cmd->>Teams: findByMarketAndLineOfBusiness(CLAIMS_REGION, policy's lob)
     Teams-->>Cmd: team e.g. SG-MOTOR
+    Cmd->>Pol: policy.checkCoverage(peril, incidentDate)
+    Pol-->>Cmd: COVERED (limit, excess) or NOT_COVERED (issues)
     Cmd->>DB: insert claimant (first report only)
     Cmd->>DB: nextval(claim_number_seq)
-    Cmd->>Claim: Claim.report(CLM-SG-2026-000123, region, region currency, team, ...)
-    Claim->>Claim: status = SUBMITTED, add history row, registerEvent(ClaimReported)
+    Cmd->>Claim: Claim.report(CLM-SG-2026-000123, policy, peril, coverage check, team, ...)
+    Claim->>Claim: status = SUBMITTED, store coverage snapshot, add history row, registerEvent(ClaimReported)
     Cmd->>DB: save claim + history
     Note over Cmd,DB: COMMIT
     Cmd-->>API: claim
-    API-->>C: 201 Created {id, claimNumber, status: SUBMITTED}
+    API-->>C: 201 Created {id, claimNumber, status: SUBMITTED, peril, coverageVerdict}
     Note over Pub: AFTER_COMMIT
     Pub->>K: send(key = claimId, ClaimReported JSON incl. region)
     K-->>Pub: ack (partition, offset) → log "KAFKA PUBLISHED"
@@ -226,11 +235,19 @@ sequenceDiagram
     participant K as Kafka
     participant N as Notifications
 
-    H->>API: POST /api/claims/{id}/settle {amount: 4200, note}
-    API->>Cmd: settle(actor, id, 4200, note)
-    Cmd->>Claim: settle(handler, 4200, note)
-    Claim->>Claim: assigned handler? amount > 0? IN_REVIEW → SETTLED (409 if AWAITING_INFORMATION)
-    Claim->>Claim: settled_amount, decided_at, history
+    H->>API: POST /api/claims/{id}/settle {assessedLoss: 6200, note}
+    API->>Cmd: settle(actor, id, 6200, note)
+    Cmd->>Claim: settle(handler, 6200, note)
+    Claim->>Claim: assigned handler? assessed loss > 0?
+    alt coverage snapshot is NOT_COVERED
+        Claim-->>API: 422 "not covered (PERIL_NOT_COVERED), reject it instead"
+    else loss not above excess (e.g. 1500 vs excess 2000)
+        Claim-->>API: 422 "does not exceed the excess, reject it with BELOW_EXCESS"
+    else covered
+        Claim->>Claim: payout = min(6200 - 2000 excess, 80000 limit) = 4200
+        Claim->>Claim: IN_REVIEW → SETTLED (409 if AWAITING_INFORMATION)
+        Claim->>Claim: assessed_loss, settled_amount, decided_at, history
+    end
     Claim->>Claim: release reserve 5000 → 0 (ReserveMovement), registerEvent(ReserveChanged)
     Claim->>Claim: registerEvent(ClaimSettled)
     Cmd->>DB: save (COMMIT)
@@ -256,13 +273,15 @@ sequenceDiagram
     participant K as Kafka
     participant N as Notifications
 
-    H->>API: POST /api/claims/{id}/reject {reason}
-    alt reason blank
+    H->>API: POST /api/claims/{id}/reject {reasonCode, reason?}
+    alt reasonCode missing
         API-->>H: 400 (validation)
-    else reason given
-        API->>Cmd: reject(actor, id, reason)
-        Cmd->>Claim: reject(handler, reason)
-        Claim->>Claim: IN_REVIEW → REJECTED, decision_reason, decided_at, history
+    else reasonCode given
+        API->>Cmd: reject(actor, id, reasonCode, reason)
+        Cmd->>Claim: reject(handler, reasonCode, reason)
+        Claim->>Claim: coverage code (POLICY_CANCELLED, OUTSIDE_POLICY_PERIOD, PERIL_NOT_COVERED) must be in the coverage check, else 422
+        Claim->>Claim: OTHER needs a note, else 422, otherwise the code's standard wording is used
+        Claim->>Claim: IN_REVIEW → REJECTED, decision_code, decision_reason, decided_at, history
         Claim->>Claim: release reserve if any (ReserveChanged), registerEvent(ClaimRejected)
         Cmd->>DB: save (COMMIT)
         API-->>H: 200 {status: REJECTED}
@@ -362,7 +381,7 @@ sequenceDiagram
 | `ForbiddenException` (wrong role, other team, other region, not assigned handler) | 403 |
 | `NotFoundException` | 404 |
 | `InvalidTransitionException`, optimistic-lock conflict | 409 |
-| `BusinessRuleException` (e.g. future incident date, amount ≤ 0, bad groupBy) | 422 |
+| `BusinessRuleException` (e.g. future incident date, not the claimant's policy, settling an uncovered claim, loss within the excess, bad groupBy) | 422 |
 | Bean validation on request body | 400 |
 
 ---
