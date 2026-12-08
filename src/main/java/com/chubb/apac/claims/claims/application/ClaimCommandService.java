@@ -60,8 +60,9 @@ public class ClaimCommandService {
     public Claim report(Actor actor, ReportClaim request) {
         actor.requireRole(Role.CLAIMANT);
         String region = properties.region();
-        Policy policy = policies.requireClaimablePolicy(request.policyNumber(), actor.id(), region, request.peril());
-        // Routing: within this region, the team for the policy's line of business gets the claim.
+        Policy policy = policies.resolveForClaim(actor.id(), region, request.lineOfBusiness(), request.peril(),
+                request.incidentDate(), request.policyNumber());
+        // Routing: within this region, the team for the line of business gets the claim.
         Team team = teams.findByMarketAndLineOfBusiness(region, policy.getLineOfBusiness())
                 .orElseThrow(() -> new BusinessRuleException("No claims team configured for "
                         + region + " " + policy.getLineOfBusiness()));

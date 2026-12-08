@@ -72,9 +72,10 @@ class ClaimsIntegrationTest {
         String handler = "sg-motor-handler-1";
         String policy = givenPolicy(claimant, "MOTOR", "ACCIDENTAL_DAMAGE");
 
-        // Claimant reports
+        // Claimant reports what happened; the backend finds their motor policy
         JsonNode reported = call(HttpMethod.POST, "/api/claims", claimant, "CLAIMANT",
-                reportBody(policy, "ACCIDENTAL_DAMAGE"), HttpStatus.CREATED);
+                reportBody("MOTOR", "ACCIDENTAL_DAMAGE"), HttpStatus.CREATED);
+        assertThat(reported.get("policyNumber").asText()).isEqualTo(policy);
         String claimId = reported.get("id").asText();
         String claimNumber = reported.get("claimNumber").asText();
         assertThat(claimNumber).startsWith("CLM-SG-");
@@ -126,9 +127,9 @@ class ClaimsIntegrationTest {
 
     @Test
     void onlyOneHandlerWinsAConcurrentPickUp() throws Exception {
-        String policy = givenPolicy("it-claimant-race", "MOTOR", "THEFT");
+        givenPolicy("it-claimant-race", "MOTOR", "THEFT");
         String claimId = call(HttpMethod.POST, "/api/claims", "it-claimant-race", "CLAIMANT",
-                reportBody(policy, "THEFT"), HttpStatus.CREATED).get("id").asText();
+                reportBody("MOTOR", "THEFT"), HttpStatus.CREATED).get("id").asText();
 
         CountDownLatch start = new CountDownLatch(1);
         List<Callable<HttpStatus>> pickUps = new ArrayList<>();
@@ -156,10 +157,10 @@ class ClaimsIntegrationTest {
     void managerSeesWorkloadAndOutstandingExposure() throws Exception {
         String handler = "sg-property-handler-1";
         String claimant = "it-claimant-property";
-        String policy = givenPolicy(claimant, "PROPERTY", "FIRE");
+        givenPolicy(claimant, "PROPERTY", "FIRE");
         String reservedId = call(HttpMethod.POST, "/api/claims", claimant, "CLAIMANT",
-                reportBody(policy, "FIRE"), HttpStatus.CREATED).get("id").asText();
-        call(HttpMethod.POST, "/api/claims", claimant, "CLAIMANT", reportBody(policy, "FIRE"),
+                reportBody("PROPERTY", "FIRE"), HttpStatus.CREATED).get("id").asText();
+        call(HttpMethod.POST, "/api/claims", claimant, "CLAIMANT", reportBody("PROPERTY", "FIRE"),
                 HttpStatus.CREATED);
         call(HttpMethod.POST, "/api/claims/" + reservedId + "/assign", handler, "HANDLER", null, HttpStatus.OK);
         call(HttpMethod.PUT, "/api/claims/" + reservedId + "/reserve", handler, "HANDLER",
@@ -195,17 +196,21 @@ class ClaimsIntegrationTest {
         String handler = "sg-property-handler-2";
         String policy = givenPolicy(claimant, "PROPERTY", "FIRE"); // no FLOOD cover
 
-        // Hard checks at report time: someone else's policy, a peril that can't apply, an unknown policy
-        call(HttpMethod.POST, "/api/claims", "someone-else", "CLAIMANT", reportBody(policy, "FIRE"),
+        // Hard checks at report time: no policy of that line, a peril that can't apply, someone else's
+        // policy number, an unknown policy number, a policy number of another line
+        call(HttpMethod.POST, "/api/claims", claimant, "CLAIMANT", reportBody("MOTOR", "THEFT"),
                 HttpStatus.UNPROCESSABLE_ENTITY);
-        call(HttpMethod.POST, "/api/claims", claimant, "CLAIMANT", reportBody(policy, "THIRD_PARTY"),
+        call(HttpMethod.POST, "/api/claims", claimant, "CLAIMANT", reportBody("PROPERTY", "THIRD_PARTY"),
                 HttpStatus.UNPROCESSABLE_ENTITY);
-        call(HttpMethod.POST, "/api/claims", claimant, "CLAIMANT", reportBody("NO-SUCH-POLICY", "FIRE"),
+        call(HttpMethod.POST, "/api/claims", "someone-else", "CLAIMANT", reportBody("PROPERTY", "FIRE", policy),
+                HttpStatus.UNPROCESSABLE_ENTITY);
+        call(HttpMethod.POST, "/api/claims", claimant, "CLAIMANT", reportBody("PROPERTY", "FIRE", "NO-SUCH"),
                 HttpStatus.UNPROCESSABLE_ENTITY);
 
-        // Flood isn't on the policy: the claim is still recorded, flagged NOT_COVERED
-        JsonNode reported = call(HttpMethod.POST, "/api/claims", claimant, "CLAIMANT", reportBody(policy, "FLOOD"),
-                HttpStatus.CREATED);
+        // Flood isn't on the policy: the claim is still recorded against it, flagged NOT_COVERED
+        JsonNode reported = call(HttpMethod.POST, "/api/claims", claimant, "CLAIMANT",
+                reportBody("PROPERTY", "FLOOD"), HttpStatus.CREATED);
+        assertThat(reported.get("policyNumber").asText()).isEqualTo(policy);
         assertThat(reported.get("coverageVerdict").asText()).isEqualTo("NOT_COVERED");
         String claimId = reported.get("id").asText();
         call(HttpMethod.POST, "/api/claims/" + claimId + "/assign", handler, "HANDLER", null, HttpStatus.OK);
@@ -232,6 +237,21 @@ class ClaimsIntegrationTest {
         JsonNode mine = call(HttpMethod.GET, "/api/policies/mine", claimant, "CLAIMANT", null, HttpStatus.OK);
         assertThat(mine.findValuesAsText("policyNumber")).containsExactly(policy);
         assertThat(mine.get(0).get("coverages").findValuesAsText("peril")).containsExactly("FIRE");
+
+        // A second property policy that also covers fire: the claimant must say which one
+        String second = givenPolicy(claimant, "PROPERTY", "FIRE");
+        JsonNode ambiguous = call(HttpMethod.POST, "/api/claims", claimant, "CLAIMANT",
+                reportBody("PROPERTY", "FIRE"), HttpStatus.UNPROCESSABLE_ENTITY);
+        assertThat(ambiguous.get("detail").asText()).contains("More than one policy");
+        JsonNode chosen = call(HttpMethod.POST, "/api/claims", claimant, "CLAIMANT",
+                reportBody("PROPERTY", "FIRE", second), HttpStatus.CREATED);
+        assertThat(chosen.get("policyNumber").asText()).isEqualTo(second);
+
+        // Close it so it doesn't skew the SG-PROPERTY workload figures in other tests
+        String chosenId = chosen.get("id").asText();
+        call(HttpMethod.POST, "/api/claims/" + chosenId + "/assign", handler, "HANDLER", null, HttpStatus.OK);
+        call(HttpMethod.POST, "/api/claims/" + chosenId + "/reject", handler, "HANDLER",
+                Map.of("reasonCode", "OTHER", "reason", "Duplicate test claim"), HttpStatus.OK);
     }
 
     @Test
@@ -254,11 +274,18 @@ class ClaimsIntegrationTest {
 
     // ------------------------------------------------------------------ helpers
 
-    /** No market, currency or line of business in the body: the region and the policy decide them. */
-    private Map<String, Object> reportBody(String policyNumber, String peril) {
-        return Map.of("policyNumber", policyNumber, "peril", peril,
+    /** No market, currency or policy number in the body: the region and the backend's policy lookup decide them. */
+    private Map<String, Object> reportBody(String lob, String peril) {
+        return Map.of("lineOfBusiness", lob, "peril", peril,
                 "incidentDate", "2026-01-15", "incidentDescription", "Integration test incident",
                 "claimant", Map.of("name", "Test Claimant"));
+    }
+
+    /** With an explicit policy number (optional; chooses between several matching policies). */
+    private Map<String, Object> reportBody(String lob, String peril, String policyNumber) {
+        Map<String, Object> body = new java.util.HashMap<>(reportBody(lob, peril));
+        body.put("policyNumber", policyNumber);
+        return body;
     }
 
     /** An active SG policy for this claimant covering the given perils (limit 80,000, excess 500). */

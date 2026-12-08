@@ -1,10 +1,12 @@
 package com.chubb.apac.claims.policy;
 
 import com.chubb.apac.claims.common.LineOfBusiness;
+import com.chubb.apac.claims.common.error.BusinessRuleException;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -61,5 +63,46 @@ class PolicyTest {
         assertThatThrownBy(() -> homePolicy(PolicyStatus.ACTIVE)
                 .cover(Peril.THIRD_PARTY, BigDecimal.TEN, BigDecimal.ZERO))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+    private static Policy motor(String number, PolicyStatus status, String from, String to) {
+        return new Policy(number, "cust-1", "SG", LineOfBusiness.MOTOR, status, LocalDate.parse(from),
+                LocalDate.parse(to), "SGD")
+                .cover(Peril.ACCIDENTAL_DAMAGE, new BigDecimal("80000"), new BigDecimal("2000"));
+    }
+
+    @Test
+    void incidentDatePicksBetweenLapsedAndCurrentPolicy() {
+        Policy lapsed = motor("SG-MOTOR-0001", PolicyStatus.LAPSED, "2025-06-01", "2026-05-31");
+        Policy current = motor("SG-MOTOR-0002", PolicyStatus.ACTIVE, "2026-06-01", "2027-05-31");
+        List<Policy> both = List.of(lapsed, current);
+
+        assertThat(PolicyService.choose(both, Peril.ACCIDENTAL_DAMAGE, LocalDate.parse("2026-05-20")))
+                .isSameAs(lapsed);
+        assertThat(PolicyService.choose(both, Peril.ACCIDENTAL_DAMAGE, LocalDate.parse("2026-11-30")))
+                .isSameAs(current);
+    }
+
+    @Test
+    void whenNothingCoversTheClosestPolicyIsChosen() {
+        Policy lapsed = motor("SG-MOTOR-0001", PolicyStatus.LAPSED, "2025-06-01", "2026-05-31");
+        Policy current = motor("SG-MOTOR-0002", PolicyStatus.ACTIVE, "2026-06-01", "2027-05-31");
+
+        // Before either policy started: both are outside their period, so take the most recent
+        assertThat(PolicyService.choose(List.of(lapsed, current), Peril.ACCIDENTAL_DAMAGE,
+                LocalDate.parse("2025-01-10"))).isSameAs(current);
+        // Peril on neither: fewest issues wins (current is in period)
+        assertThat(PolicyService.choose(List.of(lapsed, current), Peril.THEFT, LocalDate.parse("2026-11-30")))
+                .isSameAs(current);
+    }
+
+    @Test
+    void twoPoliciesCoveringTheSameIncidentIsAmbiguous() {
+        Policy car1 = motor("SG-MOTOR-0002", PolicyStatus.ACTIVE, "2026-06-01", "2027-05-31");
+        Policy car2 = motor("SG-MOTOR-0003", PolicyStatus.ACTIVE, "2026-01-01", "2026-12-31");
+
+        assertThatThrownBy(() -> PolicyService.choose(List.of(car1, car2), Peril.ACCIDENTAL_DAMAGE,
+                LocalDate.parse("2026-11-30")))
+                .isInstanceOf(BusinessRuleException.class)
+                .hasMessageContaining("SG-MOTOR-0002, SG-MOTOR-0003");
     }
 }

@@ -1,6 +1,7 @@
 package com.chubb.apac.claims.claims.api;
 
 import com.chubb.apac.claims.claims.domain.RejectionReason;
+import com.chubb.apac.claims.common.LineOfBusiness;
 import com.chubb.apac.claims.policy.Peril;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
@@ -27,15 +28,17 @@ public final class ClaimRequests {
 
     /**
      * No market or currency: the deployment's region (CLAIMS_REGION) decides both,
-     * so a claimant can't file into another region's deployment by mistake. No line of
-     * business either: the policy decides it.
+     * so a claimant can't file into another region's deployment by mistake. No policy number
+     * needed: the backend finds the claimant's policy from the line of business, peril and
+     * incident date. policyNumber is optional, only to choose when several policies cover it.
      */
-    public record ReportClaim(@NotBlank @Size(max = 50) String policyNumber,
+    public record ReportClaim(@NotNull LineOfBusiness lineOfBusiness,
                               @NotNull Peril peril,
                               @NotNull @PastOrPresent LocalDate incidentDate,
                               @NotBlank @Size(max = 5000) String incidentDescription,
                               Map<String, Object> incidentDetails,
-                              @NotNull @Valid ClaimantContact claimant) {
+                              @NotNull @Valid ClaimantContact claimant,
+                              @Size(max = 50) String policyNumber) {
     }
 
     public record RequestInformation(@NotBlank @Size(max = 2000) String question) {

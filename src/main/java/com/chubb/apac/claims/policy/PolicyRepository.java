@@ -1,5 +1,6 @@
 package com.chubb.apac.claims.policy;
 
+import com.chubb.apac.claims.common.LineOfBusiness;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 
@@ -14,4 +15,8 @@ public interface PolicyRepository extends JpaRepository<Policy, UUID> {
 
     @EntityGraph(attributePaths = "coverages")
     List<Policy> findByHolderIdAndMarketOrderByPolicyNumber(String holderId, String market);
+
+    @EntityGraph(attributePaths = "coverages")
+    List<Policy> findByHolderIdAndMarketAndLineOfBusiness(String holderId, String market,
+                                                          LineOfBusiness lineOfBusiness);
 }
