@@ -1,8 +1,8 @@
 # Claims Backend
 
 Backend for reporting, assessing and deciding motor and property claims across six APAC regions.
-One codebase, **deployed once per region**: each deployment sets `CLAIMS_REGION` (e.g. `SG`, `MY`) and has its own database and Kafka.
-Java 21 · Spring Boot 3.5 · PostgreSQL 16 · Kafka (KRaft) · modular monolith.
+One codebase, **deployed once per region**: each deployment sets `CLAIMS_REGION` (e.g. `SG`, `MY`) and has its own database, Kafka and Redis.
+Java 21 · Spring Boot 3.5 · PostgreSQL 16 · Kafka (KRaft) · Redis 7 (policy cache) · modular monolith.
 
 - **Architecture, decisions and trade-offs:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - **Sequence diagrams of every flow:** [docs/SEQUENCE_DIAGRAMS.md](docs/SEQUENCE_DIAGRAMS.md)
@@ -17,7 +17,7 @@ Prerequisite: Docker (Desktop) running.
 docker compose up --build
 ```
 
-This starts Postgres, Kafka and the app as the **SG** region (the default). For another region:
+This starts Postgres, Kafka, Redis and the app as the **SG** region (the default). For another region:
 `CLAIMS_REGION=MY docker compose up --build`. The app logs `CLAIMS REGION=SG currency=SGD` on startup, and `GET /actuator/info` returns the region.
 
 The first build downloads Maven dependencies inside the build image, so it takes a few minutes.
@@ -31,7 +31,7 @@ The first build downloads Maven dependencies inside the build image, so it takes
 
 Stop with `docker compose down` (add `-v` to wipe the database).
 
-**Port clashes:** Postgres is published on host port **5433** (not 5432) so it doesn't collide with a local Postgres. If any port is taken, override it, e.g. `POSTGRES_HOST_PORT=5434 KAFKA_HOST_PORT=9093 APP_HOST_PORT=8090 ADMINER_HOST_PORT=8082 docker compose up --build`. Containers talk over the internal network, so this never affects the app.
+**Port clashes:** Postgres is published on host port **5433** (not 5432) so it doesn't collide with a local Postgres. If any port is taken, override it, e.g. `POSTGRES_HOST_PORT=5434 KAFKA_HOST_PORT=9093 REDIS_HOST_PORT=6380 APP_HOST_PORT=8090 ADMINER_HOST_PORT=8082 docker compose up --build`. Containers talk over the internal network, so this never affects the app.
 
 ### Demo
 
@@ -47,13 +47,13 @@ It walks the core flow: claimant reports → handler picks up (and a second hand
 ### Postman and checking the data
 
 - Postman collection: [`postman/claims-backend.postman_collection.json`](postman/claims-backend.postman_collection.json) (70 requests, run in order with the Collection Runner)
-- How to inspect Postgres and Kafka: [docs/VERIFY.md](docs/VERIFY.md)
+- How to inspect Postgres, Kafka and the Redis cache: [docs/VERIFY.md](docs/VERIFY.md)
 
 ### Run the app from your IDE instead
 
 ```bash
-docker compose up -d postgres kafka
-CLAIMS_REGION=SG ./mvnw spring-boot:run   # region is required; connects to localhost:5433 and localhost:9092
+docker compose up -d postgres kafka redis
+CLAIMS_REGION=SG ./mvnw spring-boot:run   # region is required; connects to localhost:5433, :9092 and :6379
 ```
 
 ## Identity (stubbed)
@@ -94,6 +94,8 @@ Errors are RFC 7807 `application/problem+json`: 400 validation, 401 missing iden
 
 Kafka: every state change is published to `claims.claim-events` (key = claim id).
 
+Policy cache (cache-aside, Redis): a customer's policies are read from Redis (`claims:<region>:policies:holder:<customerId>`); on a miss they come from Postgres and are cached for `CLAIMS_POLICY_CACHE_TTL` (default `30m`). The logs show `POLICY CACHE HIT` / `MISS`. If Redis is down the app reads Postgres and carries on (health stays UP).
+
 CORS: browser front ends on the origins in `CLAIMS_CORS_ALLOWED_ORIGINS` (default `http://localhost:3000,http://localhost:5173`) may call `/api/**`, including the `X-Actor-*` headers.
 
 ## Tests
@@ -105,9 +107,10 @@ CORS: browser front ends on the origins in `CLAIMS_CORS_ALLOWED_ORIGINS` (defaul
 - `ClaimStatusTest`: every (from, to) status pair against the agreed lifecycle
 - `ClaimTest`: aggregate rules (who may act, payout from the policy, reason codes, reserve release, audit)
 - `PolicyTest`: coverage rules (cancelled, outside the period, peril not covered, lapsed but in period) and which policy a claim falls under (incident date, closest match, ambiguity)
+- `PolicyCacheTest`: cache-aside: hit skips Postgres, miss loads and caches with the TTL, Redis down or a bad entry falls back to Postgres, customers without policies aren't cached
 - `ClaimNotificationListenerTest`: a redelivered event notifies once; unreadable messages are skipped
 - `ClaimantControllerTest`, `HandlerControllerTest`, `WorkloadControllerTest`, `CorsTest`: web layer only: validation (400), identity (401), error mapping (403/404/409/422) as problem+json, CORS
-- `ClaimsIntegrationTest`: real Postgres + Kafka: full flow with events and notification, concurrent pick-up, workload and exposure, coverage, reassign and withdraw, team-only views, manager authorisation
+- `ClaimsIntegrationTest`: real Postgres + Kafka + Redis: full flow with events and notification, concurrent pick-up, workload and exposure, coverage, reassign and withdraw, team-only views, manager authorisation, policies served from the Redis cache
 
 ## Layout
 
@@ -115,6 +118,7 @@ CORS: browser front ends on the origins in `CLAIMS_CORS_ALLOWED_ORIGINS` (defaul
 src/main/java/com/chubb/apac/claims/
 ├── common/         identity headers, errors (problem+json), clock, OpenAPI
 ├── reference/      teams, staff, region config (CLAIMS_REGION)
+├── policy/         policies and coverage rules, policy lookup for a claim, Redis policy cache
 ├── claims/         domain (aggregate + state machine), application services, REST API, events, persistence
 ├── workload/       manager read side: workload, performance, exposure (SQL)
 └── notifications/  Kafka consumer → claimant messages

@@ -10,7 +10,8 @@ Participants used below:
 | API | `ClaimantController`, `HandlerController`, `WorkloadController` (+ `ActorArgumentResolver`, `ApiExceptionHandler`) |
 | Command / Query service | `ClaimCommandService`, `ClaimQueryService`, `WorkloadQueryService` |
 | StaffDirectory | role + staff id + same-region check |
-| PolicyService / Policy | policy lookup + hard checks; `Policy.checkCoverage` (cancelled, period, peril) |
+| PolicyService / Policy | policy lookup + hard checks; `checkCoverage` (cancelled, period, peril) |
+| PolicyCache / Redis | cache-aside for a customer's policies: Redis first, Postgres on a miss, TTL 30 min |
 | Claim | the aggregate: state machine, guards, history, reserve, events |
 | Publisher | `KafkaClaimEventPublisher` (`@TransactionalEventListener(AFTER_COMMIT)`) |
 | Notifications | `ClaimNotificationListener` → `NotificationSender` |
@@ -83,6 +84,7 @@ sequenceDiagram
     participant API as ClaimantController
     participant Cmd as ClaimCommandService
     participant Pol as PolicyService / Policy
+    participant R as Redis (PolicyCache)
     participant Teams as TeamRepository
     participant Claim as Claim (aggregate)
     participant DB as PostgreSQL
@@ -96,7 +98,14 @@ sequenceDiagram
     Note over Cmd: BEGIN transaction
     Cmd->>Cmd: require role CLAIMANT (403)
     Cmd->>Pol: resolveForClaim(claimant, region, lob, peril, incidentDate, policyNumber?)
-    Pol->>DB: claimant's policies in this region for this line of business
+    Pol->>R: GET claims:SG:policies:holder:{claimantId}
+    alt cache hit
+        R-->>Pol: claimant's policies + coverages (JSON)
+    else miss, or Redis down
+        Pol->>DB: claimant's policies + coverages in this region
+        Pol->>R: SET key, TTL 30 min (skipped if Redis is down)
+    end
+    Pol->>Pol: keep the policies of this line of business
     alt peril doesn't fit the line, no policy of that line, or a given number isn't theirs
         Pol-->>Cmd: 422
     else more than one policy covers the incident and no number given

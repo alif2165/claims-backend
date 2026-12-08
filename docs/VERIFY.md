@@ -1,4 +1,4 @@
-# Verifying data in Postgres and Kafka
+# Verifying data in Postgres, Kafka and Redis
 
 Run these from the repo folder while `docker compose up` is running. They use the tools inside the containers, so nothing needs installing.
 
@@ -121,3 +121,15 @@ NOTIFY claimant=cust-postman claim=CLM-SG-2026-000001 message="We have received 
 - Running from the IDE instead of Docker: the same lines appear in the IDE console.
 
 You should see one message per claimant-facing event: claim received, information requested, settled, rejected.
+
+## Redis policy cache
+
+```bash
+docker compose logs app | grep "POLICY CACHE"                       # HIT / MISS per lookup
+docker compose exec redis redis-cli KEYS 'claims:*'                 # one key per customer
+docker compose exec redis redis-cli GET claims:SG:policies:holder:cust-postman
+docker compose exec redis redis-cli TTL claims:SG:policies:holder:cust-postman   # seconds left (30 min TTL)
+docker compose exec redis redis-cli DEL claims:SG:policies:holder:cust-postman   # force the next read from Postgres
+```
+
+Stop Redis (`docker compose stop redis`) and the API keeps working: policies are read from Postgres and the log shows `POLICY CACHE unavailable`.
