@@ -46,7 +46,7 @@ It walks the core flow: claimant reports → handler picks up (and a second hand
 
 ### Postman and checking the data
 
-- Postman collection: [`postman/claims-backend.postman_collection.json`](postman/claims-backend.postman_collection.json) (35 requests, run in order with the Collection Runner)
+- Postman collection: [`postman/claims-backend.postman_collection.json`](postman/claims-backend.postman_collection.json) (55 requests, run in order with the Collection Runner)
 - How to inspect Postgres and Kafka: [docs/VERIFY.md](docs/VERIFY.md)
 
 ### Run the app from your IDE instead
@@ -72,7 +72,8 @@ Seeded teams: one per region × line of business, ids like `SG-MOTOR`, `SG-PROPE
 
 | Who | Endpoint | Purpose |
 |---|---|---|
-| Claimant | `POST /api/claims` | Report an incident. No market/currency in the body: the deployment's region decides both; routed to that region's team for the line of business |
+| Claimant | `GET /api/policies/mine` | My policies in this region and the perils each covers (limit, excess) |
+| Claimant | `POST /api/claims` | Report an incident against a policy and peril. The region and the policy decide market, currency and line of business; the claim is flagged COVERED or NOT_COVERED (422 if the policy isn't theirs) |
 | Claimant | `GET /api/claims/mine` | My claims |
 | Claimant / staff | `GET /api/claims/{id}` | Status, timeline, information requests, decision |
 | Claimant | `POST /api/claims/{id}/information-requests/{reqId}/response` | Answer a request |
@@ -81,8 +82,8 @@ Seeded teams: one per region × line of business, ids like `SG-MOTOR`, `SG-PROPE
 | Handler | `POST /api/claims/{id}/assign` | Pick up a claim |
 | Handler | `POST /api/claims/{id}/information-requests` | Ask the claimant for information |
 | Handler | `PUT /api/claims/{id}/reserve` | Set the estimated liability |
-| Handler | `POST /api/claims/{id}/settle` | Decision: settle with an amount |
-| Handler | `POST /api/claims/{id}/reject` | Decision: reject with a reason |
+| Handler | `POST /api/claims/{id}/settle` | Decision: settle with the assessed loss; payout = min(loss − excess, limit). 422 if not covered or within the excess |
+| Handler | `POST /api/claims/{id}/reject` | Decision: reject with a reason code (coverage codes must match the coverage check) |
 | Manager | `GET /api/teams/{teamId}/workload` | Claims by status, unassigned, per-handler load |
 | Manager | `GET /api/teams/{teamId}/performance?from&to` | Decisions and cycle times per handler |
 | Manager | `GET /api/exposure?groupBy=lineOfBusiness\|team\|market` | Outstanding liability in this region (sum of open reserves) |
@@ -98,7 +99,8 @@ Kafka: every state change is published to `claims.claim-events` (key = claim id)
 ```
 
 - `ClaimStatusTest`: every (from, to) status pair against the agreed lifecycle
-- `ClaimTest`: aggregate rules (who may act, required reasons/amounts, reserve release, audit)
+- `ClaimTest`: aggregate rules (who may act, payout from the policy, reason codes, reserve release, audit)
+- `PolicyTest`: coverage rules (cancelled, outside the period, peril not covered, lapsed but in period)
 - `ClaimsIntegrationTest`: real Postgres + Kafka: full flow with events and notification, concurrent pick-up, workload and exposure
 
 ## Layout

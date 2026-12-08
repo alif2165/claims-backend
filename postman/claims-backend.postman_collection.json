@@ -61,6 +61,10 @@
     {
       "key": "openClaimId",
       "value": ""
+    },
+    {
+      "key": "coverageClaimId",
+      "value": ""
     }
   ],
   "item": [
@@ -112,7 +116,8 @@
                   "const c = pm.response.json();",
                   "pm.collectionVariables.set('claimId', c.id);",
                   "pm.collectionVariables.set('claimNumber', c.claimNumber);",
-                  "pm.test('status is SUBMITTED', () => pm.expect(c.status).to.eql('SUBMITTED'));"
+                  "pm.test('status is SUBMITTED', () => pm.expect(c.status).to.eql('SUBMITTED'));",
+                  "pm.test('policy covers it', () => pm.expect(c.coverageVerdict).to.eql('COVERED'));"
                 ]
               }
             }
@@ -143,10 +148,10 @@
                 "claims"
               ]
             },
-            "description": "No market/currency in the body: the deployment's region (CLAIMS_REGION, SG here) decides both. Routed to the SG-MOTOR queue. Saves claimId.",
+            "description": "No market, currency or line of business in the body: the region (CLAIMS_REGION, SG here) and the policy decide them. SG-MOTOR-0002 is cust-postman's current motor policy (accidental damage: limit 80,000, excess 2,000), so the claim is routed to SG-MOTOR and flagged COVERED. Saves claimId.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"policyNumber\": \"POL-SG-2026-0042\",\n  \"lineOfBusiness\": \"MOTOR\",\n  \"incidentDate\": \"2026-12-01\",\n  \"incidentDescription\": \"Rear-ended at a junction on Orchard Road\",\n  \"incidentDetails\": {\n    \"vehicleReg\": \"SGX1234A\",\n    \"thirdPartyInvolved\": true\n  },\n  \"claimant\": {\n    \"name\": \"Tan Wei\",\n    \"email\": \"tan.wei@example.com\",\n    \"phone\": \"+65 9123 4567\"\n  }\n}",
+              "raw": "{\n  \"policyNumber\": \"SG-MOTOR-0002\",\n  \"peril\": \"ACCIDENTAL_DAMAGE\",\n  \"incidentDate\": \"2026-12-01\",\n  \"incidentDescription\": \"Rear-ended at a junction on Orchard Road\",\n  \"incidentDetails\": {\n    \"vehicleReg\": \"SGX1234A\",\n    \"thirdPartyInvolved\": true\n  },\n  \"claimant\": {\n    \"name\": \"Tan Wei\",\n    \"email\": \"tan.wei@example.com\",\n    \"phone\": \"+65 9123 4567\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -488,7 +493,7 @@
             "description": "State machine blocks a decision while the claim is AWAITING_INFORMATION.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"amount\": 4200,\n  \"note\": \"too early\"\n}",
+              "raw": "{\n  \"assessedLoss\": 6200,\n  \"note\": \"too early\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -693,7 +698,8 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
-                  "pm.test('SETTLED', () => pm.expect(pm.response.json().status).to.eql('SETTLED'));"
+                  "pm.test('SETTLED', () => pm.expect(pm.response.json().status).to.eql('SETTLED'));",
+                  "pm.test('SETTLED via policy payout', () => pm.expect(pm.response.json().coverageVerdict).to.eql('COVERED'));"
                 ]
               }
             }
@@ -728,13 +734,14 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"amount\": 4200,\n  \"note\": \"Repair invoice verified\"\n}",
+              "raw": "{\n  \"assessedLoss\": 6200,\n  \"note\": \"Repair invoice verified\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
                 }
               }
-            }
+            },
+            "description": "The handler enters the assessed loss; the policy decides the payout: 6,200 minus the 2,000 excess = 4,200 (capped at the 80,000 limit)."
           }
         },
         {
@@ -748,7 +755,9 @@
                   "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
                   "const c = pm.response.json();",
                   "pm.test('decision is SETTLED', () => pm.expect(c.decision.outcome).to.eql('SETTLED'));",
-                  "pm.test('reserve hidden from claimant', () => pm.expect(c).to.not.have.property('currentReserve'));"
+                  "pm.test('reserve hidden from claimant', () => pm.expect(c).to.not.have.property('currentReserve'));",
+                  "pm.test('decision shows loss, excess and payout', () => { const d = pm.response.json().decision; pm.expect(Number(d.assessedLoss)).to.eql(6200); pm.expect(Number(d.excessApplied)).to.eql(2000); pm.expect(Number(d.settledAmount)).to.eql(4200); });",
+                  "pm.test('coverage check is staff-only', () => pm.expect(pm.response.json()).to.not.have.property('coverage'));"
                 ]
               }
             }
@@ -791,7 +800,8 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
-                  "pm.test('staff see reserve', () => pm.expect(pm.response.json()).to.have.property('currentReserve'));"
+                  "pm.test('staff see reserve', () => pm.expect(pm.response.json()).to.have.property('currentReserve'));",
+                  "pm.test('staff see the coverage check', () => pm.expect(pm.response.json().coverage.verdict).to.eql('COVERED'));"
                 ]
               }
             }
@@ -965,7 +975,7 @@
       ]
     },
     {
-      "name": "2. Rejection path",
+      "name": "2. Rejection path: flood is not covered",
       "item": [
         {
           "name": "1. Claimant - report a property claim",
@@ -976,7 +986,8 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"status is 201\", () => pm.response.to.have.status(201));",
-                  "pm.collectionVariables.set('rejectClaimId', pm.response.json().id);"
+                  "pm.collectionVariables.set('rejectClaimId', pm.response.json().id);",
+                  "pm.test('flagged NOT_COVERED (no FLOOD on SG-PROP-0001)', () => pm.expect(pm.response.json().coverageVerdict).to.eql('NOT_COVERED'));"
                 ]
               }
             }
@@ -1009,13 +1020,14 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"policyNumber\": \"POL-SG-HOME-5521\",\n  \"lineOfBusiness\": \"PROPERTY\",\n  \"incidentDate\": \"2026-12-04\",\n  \"incidentDescription\": \"Pipe burst in the kitchen; water damaged flooring, cabinets and the unit below\",\n  \"incidentDetails\": {\n    \"propertyType\": \"RESIDENTIAL\",\n    \"address\": \"Blk 123 Ang Mo Kio Ave 3, #08-45, Singapore 560123\",\n    \"peril\": \"WATER_DAMAGE\",\n    \"estimatedDamage\": 6500\n  },\n  \"claimant\": {\n    \"name\": \"Tan Wei\"\n  }\n}",
+              "raw": "{\n  \"policyNumber\": \"SG-PROP-0001\",\n  \"peril\": \"FLOOD\",\n  \"incidentDate\": \"2026-12-04\",\n  \"incidentDescription\": \"Flash flood after heavy rain; water damaged flooring and cabinets\",\n  \"incidentDetails\": {\n    \"propertyType\": \"RESIDENTIAL\",\n    \"address\": \"Blk 123 Ang Mo Kio Ave 3, #08-45, Singapore 560123\",\n    \"estimatedDamage\": 6500\n  },\n  \"claimant\": {\n    \"name\": \"Tan Wei\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
                 }
               }
-            }
+            },
+            "description": "SG-PROP-0001 covers fire, theft and accidental damage, not flood. The claim is still recorded (every incident is on file) but flagged NOT_COVERED."
           }
         },
         {
@@ -1062,7 +1074,61 @@
           }
         },
         {
-          "name": "3. Property handler - reject without reason (400)",
+          "name": "3. Property handler - try to settle (422: not covered)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 422\", () => pm.response.to.have.status(422));",
+                  "pm.test('says not covered', () => pm.expect(pm.response.json().detail).to.include('not covered'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{propertyHandlerId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "HANDLER"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims/{{rejectClaimId}}/settle",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims",
+                "{{rejectClaimId}}",
+                "settle"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"assessedLoss\": 6500\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "The policy doesn't cover flood, so the system refuses to pay it. The handler has to reject instead."
+          }
+        },
+        {
+          "name": "4. Property handler - reject without reason code (400)",
           "event": [
             {
               "listen": "test",
@@ -1104,7 +1170,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"reason\": \"\"\n}",
+              "raw": "{\n  \"reason\": \"Not covered\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1114,7 +1180,7 @@
           }
         },
         {
-          "name": "4. Property handler - reject with reason",
+          "name": "5. Property handler - reject: peril not covered",
           "event": [
             {
               "listen": "test",
@@ -1157,17 +1223,18 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"reason\": \"Gradual leak, excluded under the policy wording\"\n}",
+              "raw": "{\n  \"reasonCode\": \"PERIL_NOT_COVERED\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
                 }
               }
-            }
+            },
+            "description": "The code must match what the coverage check found. No reason text needed: the claimant gets the standard wording."
           }
         },
         {
-          "name": "5. Claimant - sees rejection reason",
+          "name": "6. Claimant - sees rejection reason",
           "event": [
             {
               "listen": "test",
@@ -1175,7 +1242,8 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
-                  "pm.test('decision has reason', () => pm.expect(pm.response.json().decision.reason).to.include('excluded'));"
+                  "pm.test('decision has reason code', () => pm.expect(pm.response.json().decision.reasonCode).to.eql('PERIL_NOT_COVERED'));",
+                  "pm.test('decision has wording', () => pm.expect(pm.response.json().decision.reason).to.include('does not cover'));"
                 ]
               }
             }
@@ -1212,7 +1280,920 @@
       ]
     },
     {
-      "name": "3. Error cases",
+      "name": "3. Policy & coverage",
+      "description": "How the policy decides settle or reject. Run after folder 1.",
+      "item": [
+        {
+          "name": "1. Claimant - my policies and what they cover",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{claimantId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "CLAIMANT"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/policies/mine",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "policies",
+                "mine"
+              ]
+            },
+            "description": "Seeded for cust-postman: SG-MOTOR-0001 (lapsed 31 May 2026), SG-MOTOR-0002 (current), SG-PROP-0001 (current, no flood cover), SG-PROP-0002 (cancelled)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test('four SG policies', () => pm.expect(pm.response.json().map(p => p.policyNumber)).to.eql(['SG-MOTOR-0001','SG-MOTOR-0002','SG-PROP-0001','SG-PROP-0002']));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2. Fire total loss - report on SG-PROP-0001",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{claimantId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "CLAIMANT"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"policyNumber\": \"SG-PROP-0001\",\n  \"peril\": \"FIRE\",\n  \"incidentDate\": \"2026-11-20\",\n  \"incidentDescription\": \"Kitchen fire spread through the flat\",\n  \"claimant\": {\n    \"name\": \"Tan Wei\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 201\", () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('coverageClaimId', pm.response.json().id);",
+                  "pm.test('COVERED', () => pm.expect(pm.response.json().coverageVerdict).to.eql('COVERED'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3. Fire total loss - property handler picks up",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{propertyHandlerId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "HANDLER"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims/{{coverageClaimId}}/assign",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims",
+                "{{coverageClaimId}}",
+                "assign"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4. Fire total loss - settle 600,000 (payout capped at 500,000 limit)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{propertyHandlerId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "HANDLER"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims/{{coverageClaimId}}/settle",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims",
+                "{{coverageClaimId}}",
+                "settle"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"assessedLoss\": 600000,\n  \"note\": \"Total loss confirmed by loss adjuster\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Payout = assessed loss minus excess, capped at the limit: min(600,000 - 1,000, 500,000) = 500,000."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "5. Fire total loss - claimant sees payout",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{claimantId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "CLAIMANT"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims/{{coverageClaimId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims",
+                "{{coverageClaimId}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test('capped at limit', () => pm.expect(Number(pm.response.json().decision.settledAmount)).to.eql(500000));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "6. Lapsed policy - report on SG-MOTOR-0001 after it lapsed",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{claimantId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "CLAIMANT"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"policyNumber\": \"SG-MOTOR-0001\",\n  \"peril\": \"ACCIDENTAL_DAMAGE\",\n  \"incidentDate\": \"2026-07-15\",\n  \"incidentDescription\": \"Scraped a pillar in a carpark\",\n  \"claimant\": {\n    \"name\": \"Tan Wei\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "SG-MOTOR-0001 ran to 31 May 2026; the incident is in July. (An incident before the lapse would still be covered.)"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 201\", () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('coverageClaimId', pm.response.json().id);",
+                  "pm.test('NOT_COVERED', () => pm.expect(pm.response.json().coverageVerdict).to.eql('NOT_COVERED'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "7. Lapsed policy - motor handler picks up",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{handlerId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "HANDLER"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims/{{coverageClaimId}}/assign",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims",
+                "{{coverageClaimId}}",
+                "assign"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "8. Lapsed policy - staff view shows the coverage issue",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{handlerId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "HANDLER"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims/{{coverageClaimId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims",
+                "{{coverageClaimId}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test('OUTSIDE_POLICY_PERIOD', () => pm.expect(pm.response.json().coverage.issues).to.eql(['OUTSIDE_POLICY_PERIOD']));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "9. Lapsed policy - reject with the wrong code (422)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{handlerId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "HANDLER"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims/{{coverageClaimId}}/reject",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims",
+                "{{coverageClaimId}}",
+                "reject"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reasonCode\": \"PERIL_NOT_COVERED\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "The coverage check didn't find PERIL_NOT_COVERED, so the handler can't use it."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 422\", () => pm.response.to.have.status(422));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "10. Lapsed policy - reject: outside policy period",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{handlerId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "HANDLER"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims/{{coverageClaimId}}/reject",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims",
+                "{{coverageClaimId}}",
+                "reject"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reasonCode\": \"OUTSIDE_POLICY_PERIOD\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "11. Below excess - report on SG-MOTOR-0002",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{claimantId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "CLAIMANT"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"policyNumber\": \"SG-MOTOR-0002\",\n  \"peril\": \"ACCIDENTAL_DAMAGE\",\n  \"incidentDate\": \"2026-11-30\",\n  \"incidentDescription\": \"Small dent on the rear door\",\n  \"claimant\": {\n    \"name\": \"Tan Wei\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 201\", () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('coverageClaimId', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "12. Below excess - motor handler picks up",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{handlerId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "HANDLER"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims/{{coverageClaimId}}/assign",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims",
+                "{{coverageClaimId}}",
+                "assign"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "13. Below excess - settle 1,500 (422: excess is 2,000)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{handlerId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "HANDLER"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims/{{coverageClaimId}}/settle",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims",
+                "{{coverageClaimId}}",
+                "settle"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"assessedLoss\": 1500\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 422\", () => pm.response.to.have.status(422));",
+                  "pm.test('points to BELOW_EXCESS', () => pm.expect(pm.response.json().detail).to.include('BELOW_EXCESS'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "14. Below excess - reject: below excess",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{handlerId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "HANDLER"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims/{{coverageClaimId}}/reject",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims",
+                "{{coverageClaimId}}",
+                "reject"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reasonCode\": \"BELOW_EXCESS\",\n  \"reason\": \"Repair quote SGD 1,500 is below the SGD 2,000 excess\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "15. Cancelled policy - report on SG-PROP-0002",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{claimantId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "CLAIMANT"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"policyNumber\": \"SG-PROP-0002\",\n  \"peril\": \"FIRE\",\n  \"incidentDate\": \"2026-11-01\",\n  \"incidentDescription\": \"Electrical fire in the living room\",\n  \"claimant\": {\n    \"name\": \"Tan Wei\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 201\", () => pm.response.to.have.status(201));",
+                  "pm.test('NOT_COVERED', () => pm.expect(pm.response.json().coverageVerdict).to.eql('NOT_COVERED'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "16. Someone else's policy (422)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{otherClaimantId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "CLAIMANT"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"policyNumber\": \"SG-PROP-0001\",\n  \"peril\": \"FIRE\",\n  \"incidentDate\": \"2026-11-01\",\n  \"incidentDescription\": \"x\",\n  \"claimant\": {\n    \"name\": \"Tan Wei\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 422\", () => pm.response.to.have.status(422));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "17. Peril that can't apply to the policy (422)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{claimantId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "CLAIMANT"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"policyNumber\": \"SG-PROP-0001\",\n  \"peril\": \"THIRD_PARTY\",\n  \"incidentDate\": \"2026-11-01\",\n  \"incidentDescription\": \"x\",\n  \"claimant\": {\n    \"name\": \"Tan Wei\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "THIRD_PARTY is a motor peril; SG-PROP-0001 is a property policy."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 422\", () => pm.response.to.have.status(422));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "18. Unknown policy (422)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{claimantId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "CLAIMANT"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"policyNumber\": \"SG-NOPE-9999\",\n  \"peril\": \"FIRE\",\n  \"incidentDate\": \"2026-11-01\",\n  \"incidentDescription\": \"x\",\n  \"claimant\": {\n    \"name\": \"Tan Wei\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 422\", () => pm.response.to.have.status(422));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "19. Another region's policy (422)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{claimantId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "CLAIMANT"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"policyNumber\": \"MY-MOTOR-0001\",\n  \"peril\": \"THEFT\",\n  \"incidentDate\": \"2026-11-01\",\n  \"incidentDescription\": \"x\",\n  \"claimant\": {\n    \"name\": \"Tan Wei\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "MY policies are claimed on the MY deployment."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 422\", () => pm.response.to.have.status(422));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "4. Error cases",
       "item": [
         {
           "name": "Missing identity headers (401)",
@@ -1292,7 +2273,7 @@
           }
         },
         {
-          "name": "Invalid body: future incident date, no line of business (400)",
+          "name": "Invalid body: future incident date, no peril (400)",
           "event": [
             {
               "listen": "test",
@@ -1470,7 +2451,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"policyNumber\": \"POL-SG-2026-0042\",\n  \"lineOfBusiness\": \"MOTOR\",\n  \"incidentDate\": \"2026-12-01\",\n  \"incidentDescription\": \"Rear-ended at a junction on Orchard Road\",\n  \"incidentDetails\": {\n    \"vehicleReg\": \"SGX1234A\",\n    \"thirdPartyInvolved\": true\n  },\n  \"claimant\": {\n    \"name\": \"Tan Wei\",\n    \"email\": \"tan.wei@example.com\",\n    \"phone\": \"+65 9123 4567\"\n  }\n}",
+              "raw": "{\n  \"policyNumber\": \"SG-MOTOR-0002\",\n  \"peril\": \"THEFT\",\n  \"incidentDate\": \"2026-12-01\",\n  \"incidentDescription\": \"Car stolen from a carpark in Tampines\",\n  \"incidentDetails\": {\n    \"vehicleReg\": \"SGX1234A\"\n  },\n  \"claimant\": {\n    \"name\": \"Tan Wei\",\n    \"email\": \"tan.wei@example.com\",\n    \"phone\": \"+65 9123 4567\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
