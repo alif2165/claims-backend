@@ -1,6 +1,7 @@
 package com.chubb.apac.claims.claims.api;
 
-import com.chubb.apac.claims.common.LineOfBusiness;
+import com.chubb.apac.claims.claims.domain.RejectionReason;
+import com.chubb.apac.claims.policy.Peril;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Email;
@@ -26,10 +27,11 @@ public final class ClaimRequests {
 
     /**
      * No market or currency: the deployment's region (CLAIMS_REGION) decides both,
-     * so a claimant can't file into another region's deployment by mistake.
+     * so a claimant can't file into another region's deployment by mistake. No line of
+     * business either: the policy decides it.
      */
     public record ReportClaim(@NotBlank @Size(max = 50) String policyNumber,
-                              @NotNull LineOfBusiness lineOfBusiness,
+                              @NotNull Peril peril,
                               @NotNull @PastOrPresent LocalDate incidentDate,
                               @NotBlank @Size(max = 5000) String incidentDescription,
                               Map<String, Object> incidentDetails,
@@ -45,10 +47,12 @@ public final class ClaimRequests {
     public record SetReserve(@NotNull @DecimalMin("0.00") BigDecimal amount, @Size(max = 500) String reason) {
     }
 
-    public record Settle(@NotNull @DecimalMin(value = "0.00", inclusive = false) BigDecimal amount,
+    /** The handler's assessed loss; the payout is worked out from the policy's excess and limit. */
+    public record Settle(@NotNull @DecimalMin(value = "0.00", inclusive = false) BigDecimal assessedLoss,
                          @Size(max = 2000) String note) {
     }
 
-    public record Reject(@NotBlank @Size(max = 2000) String reason) {
+    /** reason is required for OTHER; otherwise it is optional and the code's standard wording is used. */
+    public record Reject(@NotNull RejectionReason reasonCode, @Size(max = 2000) String reason) {
     }
 }

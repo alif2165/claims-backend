@@ -8,11 +8,15 @@ import com.chubb.apac.claims.common.LineOfBusiness;
 import com.chubb.apac.claims.common.error.BusinessRuleException;
 import com.chubb.apac.claims.common.error.ForbiddenException;
 import com.chubb.apac.claims.common.error.InvalidTransitionException;
+import com.chubb.apac.claims.policy.CoverageCheck;
+import com.chubb.apac.claims.policy.CoverageIssue;
+import com.chubb.apac.claims.policy.Peril;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -26,10 +30,17 @@ class ClaimTest {
     private static final String HANDLER = "sg-motor-handler-1";
     private static final String TEAM = "SG-MOTOR";
 
+    private static final CoverageCheck COVERED =
+            new CoverageCheck(List.of(), new BigDecimal("80000"), new BigDecimal("500"));
+
     private Claim newClaim() {
-        return Claim.report("CLM-SG-2026-000001", CLAIMANT, "POL-123", "SG", LineOfBusiness.MOTOR,
-                LocalDate.parse("2026-11-30"), "Rear-ended at traffic light", Map.of("vehicleReg", "SGX1234A"),
-                "SGD", TEAM, NOW);
+        return newClaim(COVERED);
+    }
+
+    private Claim newClaim(CoverageCheck coverage) {
+        return Claim.report("CLM-SG-2026-000001", CLAIMANT, "SG-MOTOR-0002", UUID.randomUUID(), "SG",
+                LineOfBusiness.MOTOR, Peril.ACCIDENTAL_DAMAGE, coverage, LocalDate.parse("2026-11-30"),
+                "Rear-ended at traffic light", Map.of("vehicleReg", "SGX1234A"), "SGD", TEAM, NOW);
     }
 
     private Claim inReview() {
@@ -51,8 +62,9 @@ class ClaimTest {
 
     @Test
     void incidentDateInTheFutureIsRejected() {
-        assertThatThrownBy(() -> Claim.report("CLM-1", CLAIMANT, "POL", "SG", LineOfBusiness.MOTOR,
-                LocalDate.parse("2026-12-02"), "x", Map.of(), "SGD", TEAM, NOW))
+        assertThatThrownBy(() -> Claim.report("CLM-1", CLAIMANT, "POL", UUID.randomUUID(), "SG",
+                LineOfBusiness.MOTOR, Peril.THEFT, COVERED, LocalDate.parse("2026-12-02"), "x", Map.of(), "SGD",
+                TEAM, NOW))
                 .isInstanceOf(BusinessRuleException.class);
     }
 
@@ -72,7 +84,7 @@ class ClaimTest {
     @Test
     void onlyAssignedHandlerCanAct() {
         Claim claim = inReview();
-        assertThatThrownBy(() -> claim.settle("sg-motor-handler-2", new BigDecimal("100"), "ok", NOW))
+        assertThatThrownBy(() -> claim.settle("sg-motor-handler-2", new BigDecimal("1000"), "ok", NOW))
                 .isInstanceOf(ForbiddenException.class);
     }
 
@@ -106,38 +118,76 @@ class ClaimTest {
     void cannotSettleWhileAwaitingInformation() {
         Claim claim = inReview();
         claim.requestInformation(HANDLER, "Photos?", NOW);
-        assertThatThrownBy(() -> claim.settle(HANDLER, new BigDecimal("100"), "ok", NOW))
+        assertThatThrownBy(() -> claim.settle(HANDLER, new BigDecimal("1000"), "ok", NOW))
                 .isInstanceOf(InvalidTransitionException.class);
     }
 
     @Test
-    void settlingRecordsAmountAndReleasesReserve() {
+    void settlingPaysLossMinusExcessAndReleasesReserve() {
         Claim claim = inReview();
         claim.setReserve(HANDLER, new BigDecimal("5000"), "Initial estimate", NOW);
 
-        claim.settle(HANDLER, new BigDecimal("4200"), "Repair invoice verified", NOW);
+        claim.settle(HANDLER, new BigDecimal("4700"), "Repair invoice verified", NOW);
 
         assertThat(claim.getStatus()).isEqualTo(ClaimStatus.SETTLED);
+        assertThat(claim.getAssessedLoss()).isEqualByComparingTo("4700");
         assertThat(claim.getSettledAmount()).isEqualByComparingTo("4200");
         assertThat(claim.getCurrentReserve()).isEqualByComparingTo("0");
         assertThat(claim.getReserveMovements()).hasSize(2);
-        assertThat(claim.pendingEvents()).last().isInstanceOf(ClaimSettled.class);
+        assertThat(claim.pendingEvents()).last().isInstanceOfSatisfying(ClaimSettled.class,
+                e -> assertThat(e.amount()).isEqualByComparingTo("4200"));
     }
 
     @Test
-    void settlementAmountMustBePositive() {
+    void payoutIsCappedAtTheCoverageLimit() {
+        Claim claim = inReview();
+        claim.settle(HANDLER, new BigDecimal("120000"), "Total loss", NOW);
+        assertThat(claim.getSettledAmount()).isEqualByComparingTo("80000");
+    }
+
+    @Test
+    void lossWithinTheExcessCannotBeSettled() {
+        assertThatThrownBy(() -> inReview().settle(HANDLER, new BigDecimal("500"), "x", NOW))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("BELOW_EXCESS");
+    }
+
+    @Test
+    void assessedLossMustBePositive() {
         assertThatThrownBy(() -> inReview().settle(HANDLER, BigDecimal.ZERO, "x", NOW))
                 .isInstanceOf(BusinessRuleException.class);
     }
 
     @Test
-    void rejectionRequiresReasonAndReleasesReserve() {
+    void uncoveredClaimCannotBeSettledButCanBeRejectedForTheCoverageReason() {
+        Claim claim = newClaim(new CoverageCheck(List.of(CoverageIssue.OUTSIDE_POLICY_PERIOD),
+                new BigDecimal("80000"), new BigDecimal("500")));
+        claim.assignTo(HANDLER, TEAM, NOW);
+
+        assertThatThrownBy(() -> claim.settle(HANDLER, new BigDecimal("4700"), "x", NOW))
+                .isInstanceOf(BusinessRuleException.class).hasMessageContaining("not covered");
+        assertThatThrownBy(() -> claim.reject(HANDLER, RejectionReason.PERIL_NOT_COVERED, null, NOW))
+                .isInstanceOf(BusinessRuleException.class);
+
+        claim.reject(HANDLER, RejectionReason.OUTSIDE_POLICY_PERIOD, null, NOW);
+        assertThat(claim.getDecisionCode()).isEqualTo(RejectionReason.OUTSIDE_POLICY_PERIOD);
+        assertThat(claim.getDecisionReason()).isEqualTo("The incident happened outside the policy period");
+    }
+
+    @Test
+    void coveredClaimCannotBeRejectedAsNotCovered() {
+        assertThatThrownBy(() -> inReview().reject(HANDLER, RejectionReason.PERIL_NOT_COVERED, null, NOW))
+                .isInstanceOf(BusinessRuleException.class);
+    }
+
+    @Test
+    void rejectionWithOtherNeedsANoteAndReleasesReserve() {
         Claim claim = inReview();
         claim.setReserve(HANDLER, new BigDecimal("1000"), "estimate", NOW);
 
-        assertThatThrownBy(() -> claim.reject(HANDLER, " ", NOW)).isInstanceOf(BusinessRuleException.class);
+        assertThatThrownBy(() -> claim.reject(HANDLER, RejectionReason.OTHER, " ", NOW))
+                .isInstanceOf(BusinessRuleException.class);
 
-        claim.reject(HANDLER, "Policy lapsed at incident date", NOW);
+        claim.reject(HANDLER, RejectionReason.OTHER, "Damage pre-dates the incident", NOW);
         assertThat(claim.getStatus()).isEqualTo(ClaimStatus.REJECTED);
         assertThat(claim.getCurrentReserve()).isEqualByComparingTo("0");
         assertThat(claim.pendingEvents()).last().isInstanceOf(ClaimRejected.class);
@@ -149,7 +199,7 @@ class ClaimTest {
         assertThatThrownBy(() -> claim.setReserve(HANDLER, new BigDecimal("-1"), "x", NOW))
                 .isInstanceOf(BusinessRuleException.class);
 
-        claim.settle(HANDLER, new BigDecimal("10"), "ok", NOW);
+        claim.settle(HANDLER, new BigDecimal("1000"), "ok", NOW);
         assertThatThrownBy(() -> claim.setReserve(HANDLER, new BigDecimal("1"), "x", NOW))
                 .isInstanceOf(InvalidTransitionException.class);
     }
@@ -159,7 +209,7 @@ class ClaimTest {
         Claim claim = inReview();
         UUID req = claim.requestInformation(HANDLER, "q", NOW).getId();
         claim.provideInformation(CLAIMANT, req, "a", NOW);
-        claim.settle(HANDLER, new BigDecimal("10"), "ok", NOW);
+        claim.settle(HANDLER, new BigDecimal("1000"), "ok", NOW);
 
         assertThat(claim.getStatusHistory()).extracting(ClaimStatusHistory::getToStatus).containsExactly(
                 ClaimStatus.SUBMITTED, ClaimStatus.IN_REVIEW, ClaimStatus.AWAITING_INFORMATION,

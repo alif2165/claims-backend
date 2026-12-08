@@ -70,14 +70,17 @@ class ClaimsIntegrationTest {
     void claimGoesFromReportToSettlementWithAuditEventsAndNotification() throws Exception {
         String claimant = "it-claimant-" + UUID.randomUUID();
         String handler = "sg-motor-handler-1";
+        String policy = givenPolicy(claimant, "MOTOR", "ACCIDENTAL_DAMAGE");
 
         // Claimant reports
-        JsonNode reported = call(HttpMethod.POST, "/api/claims", claimant, "CLAIMANT", reportBody("MOTOR"),
-                HttpStatus.CREATED);
+        JsonNode reported = call(HttpMethod.POST, "/api/claims", claimant, "CLAIMANT",
+                reportBody(policy, "ACCIDENTAL_DAMAGE"), HttpStatus.CREATED);
         String claimId = reported.get("id").asText();
         String claimNumber = reported.get("claimNumber").asText();
         assertThat(claimNumber).startsWith("CLM-SG-");
         assertThat(reported.get("market").asText()).isEqualTo("SG");
+        assertThat(reported.get("lineOfBusiness").asText()).isEqualTo("MOTOR");
+        assertThat(reported.get("coverageVerdict").asText()).isEqualTo("COVERED");
 
         // It is in the team queue; handler picks it up
         JsonNode queue = call(HttpMethod.GET, "/api/handler/queue", handler, "HANDLER", null, HttpStatus.OK);
@@ -94,11 +97,13 @@ class ClaimsIntegrationTest {
         call(HttpMethod.PUT, "/api/claims/" + claimId + "/reserve", handler, "HANDLER",
                 Map.of("amount", 5000, "reason", "Workshop estimate"), HttpStatus.OK);
         call(HttpMethod.POST, "/api/claims/" + claimId + "/settle", handler, "HANDLER",
-                Map.of("amount", 4200, "note", "Invoice verified"), HttpStatus.OK);
+                Map.of("assessedLoss", 4700, "note", "Invoice verified"), HttpStatus.OK);
 
         // Claimant sees the decision but not the internal reserve
         JsonNode view = call(HttpMethod.GET, "/api/claims/" + claimId, claimant, "CLAIMANT", null, HttpStatus.OK);
         assertThat(view.get("status").asText()).isEqualTo("SETTLED");
+        assertThat(view.get("decision").get("assessedLoss").decimalValue()).isEqualByComparingTo("4700");
+        assertThat(view.get("decision").get("excessApplied").decimalValue()).isEqualByComparingTo("500");
         assertThat(view.get("decision").get("settledAmount").decimalValue()).isEqualByComparingTo("4200");
         assertThat(view.has("currentReserve")).isFalse();
         assertThat(view.get("currency").asText()).isEqualTo("SGD");
@@ -121,8 +126,9 @@ class ClaimsIntegrationTest {
 
     @Test
     void onlyOneHandlerWinsAConcurrentPickUp() throws Exception {
+        String policy = givenPolicy("it-claimant-race", "MOTOR", "THEFT");
         String claimId = call(HttpMethod.POST, "/api/claims", "it-claimant-race", "CLAIMANT",
-                reportBody("MOTOR"), HttpStatus.CREATED).get("id").asText();
+                reportBody(policy, "THEFT"), HttpStatus.CREATED).get("id").asText();
 
         CountDownLatch start = new CountDownLatch(1);
         List<Callable<HttpStatus>> pickUps = new ArrayList<>();
@@ -150,9 +156,10 @@ class ClaimsIntegrationTest {
     void managerSeesWorkloadAndOutstandingExposure() throws Exception {
         String handler = "sg-property-handler-1";
         String claimant = "it-claimant-property";
+        String policy = givenPolicy(claimant, "PROPERTY", "FIRE");
         String reservedId = call(HttpMethod.POST, "/api/claims", claimant, "CLAIMANT",
-                reportBody("PROPERTY"), HttpStatus.CREATED).get("id").asText();
-        call(HttpMethod.POST, "/api/claims", claimant, "CLAIMANT", reportBody("PROPERTY"),
+                reportBody(policy, "FIRE"), HttpStatus.CREATED).get("id").asText();
+        call(HttpMethod.POST, "/api/claims", claimant, "CLAIMANT", reportBody(policy, "FIRE"),
                 HttpStatus.CREATED);
         call(HttpMethod.POST, "/api/claims/" + reservedId + "/assign", handler, "HANDLER", null, HttpStatus.OK);
         call(HttpMethod.PUT, "/api/claims/" + reservedId + "/reserve", handler, "HANDLER",
@@ -183,6 +190,51 @@ class ClaimsIntegrationTest {
     }
 
     @Test
+    void policyDecidesWhetherAClaimCanBeSettledOrMustBeRejected() throws Exception {
+        String claimant = "it-cover-" + UUID.randomUUID().toString().substring(0, 8);
+        String handler = "sg-property-handler-2";
+        String policy = givenPolicy(claimant, "PROPERTY", "FIRE"); // no FLOOD cover
+
+        // Hard checks at report time: someone else's policy, a peril that can't apply, an unknown policy
+        call(HttpMethod.POST, "/api/claims", "someone-else", "CLAIMANT", reportBody(policy, "FIRE"),
+                HttpStatus.UNPROCESSABLE_ENTITY);
+        call(HttpMethod.POST, "/api/claims", claimant, "CLAIMANT", reportBody(policy, "THIRD_PARTY"),
+                HttpStatus.UNPROCESSABLE_ENTITY);
+        call(HttpMethod.POST, "/api/claims", claimant, "CLAIMANT", reportBody("NO-SUCH-POLICY", "FIRE"),
+                HttpStatus.UNPROCESSABLE_ENTITY);
+
+        // Flood isn't on the policy: the claim is still recorded, flagged NOT_COVERED
+        JsonNode reported = call(HttpMethod.POST, "/api/claims", claimant, "CLAIMANT", reportBody(policy, "FLOOD"),
+                HttpStatus.CREATED);
+        assertThat(reported.get("coverageVerdict").asText()).isEqualTo("NOT_COVERED");
+        String claimId = reported.get("id").asText();
+        call(HttpMethod.POST, "/api/claims/" + claimId + "/assign", handler, "HANDLER", null, HttpStatus.OK);
+
+        JsonNode staffView = call(HttpMethod.GET, "/api/claims/" + claimId, handler, "HANDLER", null, HttpStatus.OK);
+        assertThat(staffView.get("coverage").get("issues").get(0).asText()).isEqualTo("PERIL_NOT_COVERED");
+
+        // The handler can't pay it, and can't pick a coverage reason the check didn't find
+        call(HttpMethod.POST, "/api/claims/" + claimId + "/settle", handler, "HANDLER",
+                Map.of("assessedLoss", 6500), HttpStatus.UNPROCESSABLE_ENTITY);
+        call(HttpMethod.POST, "/api/claims/" + claimId + "/reject", handler, "HANDLER",
+                Map.of("reasonCode", "POLICY_CANCELLED"), HttpStatus.UNPROCESSABLE_ENTITY);
+        call(HttpMethod.POST, "/api/claims/" + claimId + "/reject", handler, "HANDLER",
+                Map.of("reasonCode", "PERIL_NOT_COVERED"), HttpStatus.OK);
+
+        JsonNode claimantView = call(HttpMethod.GET, "/api/claims/" + claimId, claimant, "CLAIMANT", null,
+                HttpStatus.OK);
+        assertThat(claimantView.has("coverage")).isFalse();
+        assertThat(claimantView.get("decision").get("reasonCode").asText()).isEqualTo("PERIL_NOT_COVERED");
+        assertThat(claimantView.get("decision").get("reason").asText())
+                .isEqualTo("The policy does not cover this type of loss");
+
+        // The claimant can list their policies and what each covers
+        JsonNode mine = call(HttpMethod.GET, "/api/policies/mine", claimant, "CLAIMANT", null, HttpStatus.OK);
+        assertThat(mine.findValuesAsText("policyNumber")).containsExactly(policy);
+        assertThat(mine.get(0).get("coverages").findValuesAsText("peril")).containsExactly("FIRE");
+    }
+
+    @Test
     void databaseDisplaysTimesInTheRegionsLocalTimezone() {
         String setting = db.queryForObject("""
                 SELECT array_to_string(setconfig, ',') FROM pg_db_role_setting
@@ -202,11 +254,26 @@ class ClaimsIntegrationTest {
 
     // ------------------------------------------------------------------ helpers
 
-    /** No market or currency in the body: the deployment's region decides both. */
-    private Map<String, Object> reportBody(String lob) {
-        return Map.of("policyNumber", "POL-IT-1", "lineOfBusiness", lob,
+    /** No market, currency or line of business in the body: the region and the policy decide them. */
+    private Map<String, Object> reportBody(String policyNumber, String peril) {
+        return Map.of("policyNumber", policyNumber, "peril", peril,
                 "incidentDate", "2026-01-15", "incidentDescription", "Integration test incident",
                 "claimant", Map.of("name", "Test Claimant"));
+    }
+
+    /** An active SG policy for this claimant covering the given perils (limit 80,000, excess 500). */
+    private String givenPolicy(String holder, String lob, String... perils) {
+        UUID id = UUID.randomUUID();
+        String number = "IT-" + id.toString().substring(0, 8);
+        db.update("INSERT INTO policy (id, policy_number, holder_id, market, line_of_business, status, "
+                + "effective_from, effective_to, currency) "
+                + "VALUES (?, ?, ?, 'SG', ?, 'ACTIVE', DATE '2026-01-01', DATE '2027-12-31', 'SGD')",
+                id, number, holder, lob);
+        for (String peril : perils) {
+            db.update("INSERT INTO policy_coverage (id, policy_id, peril, coverage_limit, excess) "
+                    + "VALUES (gen_random_uuid(), ?, ?, 80000, 500)", id, peril);
+        }
+        return number;
     }
 
     private JsonNode call(HttpMethod method, String path, String actorId, String role, Object body,

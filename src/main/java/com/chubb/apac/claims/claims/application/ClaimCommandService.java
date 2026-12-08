@@ -4,12 +4,16 @@ import com.chubb.apac.claims.claims.api.ClaimRequests.ReportClaim;
 import com.chubb.apac.claims.claims.domain.Claim;
 import com.chubb.apac.claims.claims.domain.Claimant;
 import com.chubb.apac.claims.claims.domain.InformationRequest;
+import com.chubb.apac.claims.claims.domain.RejectionReason;
 import com.chubb.apac.claims.claims.persistence.ClaimRepository;
 import com.chubb.apac.claims.claims.persistence.ClaimantRepository;
 import com.chubb.apac.claims.common.Actor;
 import com.chubb.apac.claims.common.Role;
 import com.chubb.apac.claims.common.error.BusinessRuleException;
 import com.chubb.apac.claims.common.error.NotFoundException;
+import com.chubb.apac.claims.policy.CoverageCheck;
+import com.chubb.apac.claims.policy.Policy;
+import com.chubb.apac.claims.policy.PolicyService;
 import com.chubb.apac.claims.reference.ClaimsProperties;
 import com.chubb.apac.claims.reference.StaffMember;
 import com.chubb.apac.claims.reference.StaffDirectory;
@@ -37,15 +41,18 @@ public class ClaimCommandService {
     private final ClaimantRepository claimants;
     private final TeamRepository teams;
     private final StaffDirectory staffDirectory;
+    private final PolicyService policies;
     private final ClaimsProperties properties;
     private final Clock clock;
 
     public ClaimCommandService(ClaimRepository claims, ClaimantRepository claimants, TeamRepository teams,
-                               StaffDirectory staffDirectory, ClaimsProperties properties, Clock clock) {
+                               StaffDirectory staffDirectory, PolicyService policies, ClaimsProperties properties,
+                               Clock clock) {
         this.claims = claims;
         this.claimants = claimants;
         this.teams = teams;
         this.staffDirectory = staffDirectory;
+        this.policies = policies;
         this.properties = properties;
         this.clock = clock;
     }
@@ -53,18 +60,21 @@ public class ClaimCommandService {
     public Claim report(Actor actor, ReportClaim request) {
         actor.requireRole(Role.CLAIMANT);
         String region = properties.region();
-        // Routing: within this region, the team for the line of business gets the claim in its queue.
-        Team team = teams.findByMarketAndLineOfBusiness(region, request.lineOfBusiness())
+        Policy policy = policies.requireClaimablePolicy(request.policyNumber(), actor.id(), region, request.peril());
+        // Routing: within this region, the team for the policy's line of business gets the claim.
+        Team team = teams.findByMarketAndLineOfBusiness(region, policy.getLineOfBusiness())
                 .orElseThrow(() -> new BusinessRuleException("No claims team configured for "
-                        + region + " " + request.lineOfBusiness()));
+                        + region + " " + policy.getLineOfBusiness()));
         Instant now = clock.instant();
         if (!claimants.existsById(actor.id())) {
             var contact = request.claimant();
             claimants.save(new Claimant(actor.id(), contact.name(), contact.email(), contact.phone(), now));
         }
-        Claim claim = Claim.report(nextClaimNumber(region, now), actor.id(), request.policyNumber(),
-                region, request.lineOfBusiness(), request.incidentDate(), request.incidentDescription(),
-                request.incidentDetails(), properties.currency(), team.getId(), now);
+        CoverageCheck coverage = policy.checkCoverage(request.peril(), request.incidentDate());
+        Claim claim = Claim.report(nextClaimNumber(region, now), actor.id(), policy.getPolicyNumber(),
+                policy.getId(), region, policy.getLineOfBusiness(), request.peril(), coverage,
+                request.incidentDate(), request.incidentDescription(), request.incidentDetails(),
+                policy.getCurrency(), team.getId(), now);
         return claims.save(claim);
     }
 
@@ -97,17 +107,17 @@ public class ClaimCommandService {
         return claims.save(claim);
     }
 
-    public Claim settle(Actor actor, UUID claimId, BigDecimal amount, String note) {
+    public Claim settle(Actor actor, UUID claimId, BigDecimal assessedLoss, String note) {
         StaffMember handler = requireHandler(actor);
         Claim claim = load(claimId);
-        claim.settle(handler.getId(), amount, note, clock.instant());
+        claim.settle(handler.getId(), assessedLoss, note, clock.instant());
         return claims.save(claim);
     }
 
-    public Claim reject(Actor actor, UUID claimId, String reason) {
+    public Claim reject(Actor actor, UUID claimId, RejectionReason reasonCode, String reason) {
         StaffMember handler = requireHandler(actor);
         Claim claim = load(claimId);
-        claim.reject(handler.getId(), reason, clock.instant());
+        claim.reject(handler.getId(), reasonCode, reason, clock.instant());
         return claims.save(claim);
     }
 

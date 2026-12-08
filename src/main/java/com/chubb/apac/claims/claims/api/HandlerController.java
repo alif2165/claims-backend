@@ -69,11 +69,11 @@ public class HandlerController {
 
     @PostMapping("/api/claims/{claimId}/settle")
     public ClaimSummary settle(Actor actor, @PathVariable UUID claimId, @Valid @RequestBody Settle body) {
-        return ClaimSummary.of(commands.settle(actor, claimId, body.amount(), body.note()));
+        return ClaimSummary.of(commands.settle(actor, claimId, body.assessedLoss(), body.note()));
     }
 
     @PostMapping("/api/claims/{claimId}/reject")
     public ClaimSummary reject(Actor actor, @PathVariable UUID claimId, @Valid @RequestBody Reject body) {
-        return ClaimSummary.of(commands.reject(actor, claimId, body.reason()));
+        return ClaimSummary.of(commands.reject(actor, claimId, body.reasonCode(), body.reason()));
     }
 }

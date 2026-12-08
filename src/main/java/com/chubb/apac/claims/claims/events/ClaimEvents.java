@@ -13,7 +13,8 @@ public final class ClaimEvents {
     }
 
     public record ClaimReported(UUID eventId, UUID claimId, String claimNumber, String actorId, Instant occurredAt,
-                                String claimantId, String market, LineOfBusiness lineOfBusiness, String teamId)
+                                String claimantId, String market, LineOfBusiness lineOfBusiness, String teamId,
+                                String policyNumber, String peril, String coverageVerdict)
             implements ClaimEvent {
     }
 
@@ -36,10 +37,11 @@ public final class ClaimEvents {
     }
 
     public record ClaimSettled(UUID eventId, UUID claimId, String claimNumber, String actorId, Instant occurredAt,
-                               String claimantId, BigDecimal amount, String currency) implements ClaimEvent {
+                               String claimantId, BigDecimal amount, BigDecimal assessedLoss, BigDecimal excess,
+                               String currency) implements ClaimEvent {
     }
 
     public record ClaimRejected(UUID eventId, UUID claimId, String claimNumber, String actorId, Instant occurredAt,
-                                String claimantId, String reason) implements ClaimEvent {
+                                String claimantId, String reasonCode, String reason) implements ClaimEvent {
     }
 }

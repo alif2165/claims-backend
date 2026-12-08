@@ -13,6 +13,9 @@ import com.chubb.apac.claims.common.error.BusinessRuleException;
 import com.chubb.apac.claims.common.error.ForbiddenException;
 import com.chubb.apac.claims.common.error.InvalidTransitionException;
 import com.chubb.apac.claims.common.error.NotFoundException;
+import com.chubb.apac.claims.policy.CoverageCheck;
+import com.chubb.apac.claims.policy.Peril;
+import jakarta.persistence.Embedded;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -49,6 +52,11 @@ public class Claim extends AbstractAggregateRoot<Claim> {
     private UUID id;
     private String claimNumber;
     private String policyNumber;
+    private UUID policyId;
+    @Enumerated(EnumType.STRING)
+    private Peril peril;
+    @Embedded
+    private CoverageAssessment coverage;
     private String claimantId;
     private String market;
     @Enumerated(EnumType.STRING)
@@ -64,7 +72,10 @@ public class Claim extends AbstractAggregateRoot<Claim> {
     private String assignedHandlerId;
     private String currency;
     private BigDecimal currentReserve;
+    private BigDecimal assessedLoss;
     private BigDecimal settledAmount;
+    @Enumerated(EnumType.STRING)
+    private RejectionReason decisionCode;
     private String decisionReason;
     private Instant reportedAt;
     private Instant assignedAt;
@@ -91,8 +102,14 @@ public class Claim extends AbstractAggregateRoot<Claim> {
 
     // ---------------------------------------------------------------- creation
 
-    public static Claim report(String claimNumber, String claimantId, String policyNumber, String market,
-                               LineOfBusiness lineOfBusiness, LocalDate incidentDate, String incidentDescription,
+    /**
+     * First notice of loss. The policy has already passed the hard checks (exists, is the
+     * claimant's, fits the peril); the coverage check result is stored, not enforced, so the
+     * incident is always on record and a handler makes the call.
+     */
+    public static Claim report(String claimNumber, String claimantId, String policyNumber, UUID policyId,
+                               String market, LineOfBusiness lineOfBusiness, Peril peril, CoverageCheck coverageCheck,
+                               LocalDate incidentDate, String incidentDescription,
                                Map<String, Object> incidentDetails, String currency, String teamId, Instant now) {
         if (incidentDate.isAfter(LocalDate.ofInstant(now, java.time.ZoneOffset.UTC))) {
             throw new BusinessRuleException("Incident date cannot be in the future");
@@ -102,6 +119,9 @@ public class Claim extends AbstractAggregateRoot<Claim> {
         claim.claimNumber = claimNumber;
         claim.claimantId = claimantId;
         claim.policyNumber = policyNumber;
+        claim.policyId = policyId;
+        claim.peril = peril;
+        claim.coverage = CoverageAssessment.from(coverageCheck);
         claim.market = market;
         claim.lineOfBusiness = lineOfBusiness;
         claim.incidentDate = incidentDate;
@@ -115,7 +135,8 @@ public class Claim extends AbstractAggregateRoot<Claim> {
         claim.statusHistory.add(new ClaimStatusHistory(claim, null, ClaimStatus.SUBMITTED, claimantId,
                 Role.CLAIMANT, "Claim reported", now));
         claim.registerEvent(new ClaimReported(UUID.randomUUID(), claim.id, claimNumber, claimantId, now,
-                claimantId, market, lineOfBusiness, teamId));
+                claimantId, market, lineOfBusiness, teamId, policyNumber, peril.name(),
+                claim.coverage.getVerdict()));
         return claim;
     }
 
@@ -157,32 +178,64 @@ public class Claim extends AbstractAggregateRoot<Claim> {
         changeReserve(amount, handlerId, reason, now);
     }
 
-    /** Decision: pay the claim. Releases the reserve, since liability is now paid, not outstanding. */
-    public void settle(String handlerId, BigDecimal amount, String note, Instant now) {
+    /**
+     * Decision: pay the claim. The handler gives the assessed loss; the policy decides the
+     * payout: loss minus excess, capped at the limit. Releases the reserve, since liability
+     * is now paid, not outstanding.
+     */
+    public void settle(String handlerId, BigDecimal assessedLoss, String note, Instant now) {
         requireAssignedHandler(handlerId);
-        if (amount.signum() <= 0) {
-            throw new BusinessRuleException("Settlement amount must be greater than zero");
+        if (assessedLoss.signum() <= 0) {
+            throw new BusinessRuleException("Assessed loss must be greater than zero");
+        }
+        if (coverage == null) {
+            throw new BusinessRuleException("Claim " + claimNumber + " has no coverage check; it cannot be settled");
+        }
+        if (!coverage.isCovered()) {
+            throw new BusinessRuleException("Claim " + claimNumber + " is not covered (" + coverage.getIssues()
+                    + "); reject it instead");
+        }
+        BigDecimal payout = assessedLoss.subtract(coverage.getExcess()).min(coverage.getLimit());
+        if (payout.signum() <= 0) {
+            throw new BusinessRuleException("Assessed loss " + assessedLoss + " does not exceed the excess "
+                    + coverage.getExcess() + "; reject it with BELOW_EXCESS");
         }
         transitionTo(ClaimStatus.SETTLED, handlerId, Role.HANDLER, note, now);
-        this.settledAmount = amount;
+        this.assessedLoss = assessedLoss;
+        this.settledAmount = payout;
         this.decisionReason = note;
         this.decidedAt = now;
         changeReserve(BigDecimal.ZERO, handlerId, "Released on settlement", now);
-        registerEvent(new ClaimSettled(UUID.randomUUID(), id, claimNumber, handlerId, now, claimantId, amount,
-                currency));
+        registerEvent(new ClaimSettled(UUID.randomUUID(), id, claimNumber, handlerId, now, claimantId, payout,
+                assessedLoss, coverage.getExcess(), currency));
     }
 
-    /** Decision: decline the claim. A reason is mandatory because the claimant receives it. */
-    public void reject(String handlerId, String reason, Instant now) {
+    /**
+     * Decision: decline the claim. A coverage reason code must match what the coverage check
+     * found, so a covered claim can't be declined as "not covered". The claimant receives the reason.
+     */
+    public void reject(String handlerId, RejectionReason code, String note, Instant now) {
         requireAssignedHandler(handlerId);
-        if (reason == null || reason.isBlank()) {
-            throw new BusinessRuleException("A rejection reason is required");
+        if (code == null) {
+            throw new BusinessRuleException("A rejection reason code is required");
         }
-        transitionTo(ClaimStatus.REJECTED, handlerId, Role.HANDLER, reason, now);
+        boolean hasNote = note != null && !note.isBlank();
+        if (code.needsNote() && !hasNote) {
+            throw new BusinessRuleException("A note is required when rejecting with " + code);
+        }
+        if (code.coverageIssue() != null
+                && (coverage == null || !coverage.getIssues().contains(code.coverageIssue()))) {
+            throw new BusinessRuleException("The coverage check for claim " + claimNumber + " does not show "
+                    + code.coverageIssue());
+        }
+        String reason = hasNote ? note : code.description();
+        transitionTo(ClaimStatus.REJECTED, handlerId, Role.HANDLER, code + ": " + reason, now);
+        this.decisionCode = code;
         this.decisionReason = reason;
         this.decidedAt = now;
         changeReserve(BigDecimal.ZERO, handlerId, "Released on rejection", now);
-        registerEvent(new ClaimRejected(UUID.randomUUID(), id, claimNumber, handlerId, now, claimantId, reason));
+        registerEvent(new ClaimRejected(UUID.randomUUID(), id, claimNumber, handlerId, now, claimantId, code.name(),
+                reason));
     }
 
     // ------------------------------------------------------------ claimant actions
@@ -250,6 +303,12 @@ public class Claim extends AbstractAggregateRoot<Claim> {
     public UUID getId() { return id; }
     public String getClaimNumber() { return claimNumber; }
     public String getPolicyNumber() { return policyNumber; }
+    public UUID getPolicyId() { return policyId; }
+    public Peril getPeril() { return peril; }
+    /** Null for claims reported before policies existed. */
+    public CoverageAssessment getCoverage() { return coverage; }
+    public BigDecimal getAssessedLoss() { return assessedLoss; }
+    public RejectionReason getDecisionCode() { return decisionCode; }
     public String getClaimantId() { return claimantId; }
     public String getMarket() { return market; }
     public LineOfBusiness getLineOfBusiness() { return lineOfBusiness; }
