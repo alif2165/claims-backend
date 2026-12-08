@@ -114,13 +114,25 @@ CORS: browser front ends on the origins in `CLAIMS_CORS_ALLOWED_ORIGINS` (defaul
 
 ## Layout
 
+Every module uses the same sub-packages (only the ones it needs):
+
+| Sub-package | Holds |
+|---|---|
+| `controller` | REST controllers |
+| `dto` | request and response records |
+| `service` | application services (use cases, queries, the policy cache) |
+| `repository` | Spring Data repositories |
+| `domain` | entities, aggregates, enums, domain rules |
+| `configuration` | `@Configuration` classes and `@ConfigurationProperties` |
+| `events` / `listener` | Kafka publisher and event types / Kafka consumer |
+
 ```
 src/main/java/com/chubb/apac/claims/
-├── common/         identity headers, errors (problem+json), clock, OpenAPI
-├── reference/      teams, staff, region config (CLAIMS_REGION)
-├── policy/         policies and coverage rules, policy lookup for a claim, Redis policy cache
-├── claims/         domain (aggregate + state machine), application services, REST API, events, persistence
-├── workload/       manager read side: workload, performance, exposure (SQL)
-└── notifications/  Kafka consumer → claimant messages
+├── common/         configuration (clock, OpenAPI, CORS), error (problem+json), identity headers
+├── reference/      configuration (CLAIMS_REGION, regions), domain (teams, staff), repository, service (StaffDirectory)
+├── policy/         controller, service (lookup + Redis cache), repository, domain (policy, coverage rules)
+├── claims/         controller, dto, service, repository, domain (aggregate + state machine), events, configuration (topic)
+├── workload/       controller, dto, service (manager views: workload, performance, exposure via SQL)
+└── notifications/  listener (Kafka consumer), service (claimant messages)
 src/main/resources/db/migration/   Flyway schema + seed data
 ```

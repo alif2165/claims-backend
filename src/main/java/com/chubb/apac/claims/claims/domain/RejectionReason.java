@@ -1,6 +1,6 @@
 package com.chubb.apac.claims.claims.domain;
 
-import com.chubb.apac.claims.policy.CoverageIssue;
+import com.chubb.apac.claims.policy.domain.CoverageIssue;
 
 /**
  * Why a handler declined a claim. The first three must match the coverage check

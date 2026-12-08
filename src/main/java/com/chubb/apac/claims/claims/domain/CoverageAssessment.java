@@ -1,7 +1,7 @@
 package com.chubb.apac.claims.claims.domain;
 
-import com.chubb.apac.claims.policy.CoverageCheck;
-import com.chubb.apac.claims.policy.CoverageIssue;
+import com.chubb.apac.claims.policy.domain.CoverageCheck;
+import com.chubb.apac.claims.policy.domain.CoverageIssue;
 import jakarta.persistence.Column;
 import jakarta.persistence.Embeddable;
 

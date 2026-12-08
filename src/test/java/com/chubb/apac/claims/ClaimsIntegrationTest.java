@@ -1,7 +1,7 @@
 package com.chubb.apac.claims;
 
-import com.chubb.apac.claims.notifications.NotificationSender;
-import com.chubb.apac.claims.policy.PolicyCache;
+import com.chubb.apac.claims.notifications.service.NotificationSender;
+import com.chubb.apac.claims.policy.service.PolicyCache;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
@@ -12,8 +12,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;

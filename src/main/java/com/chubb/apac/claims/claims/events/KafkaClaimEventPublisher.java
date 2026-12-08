@@ -1,6 +1,6 @@
 package com.chubb.apac.claims.claims.events;
 
-import com.chubb.apac.claims.reference.ClaimsProperties;
+import com.chubb.apac.claims.reference.configuration.ClaimsProperties;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
