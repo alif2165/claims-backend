@@ -88,6 +88,18 @@ class ClaimsIntegrationTest {
         assertThat(queue.get("content").findValuesAsText("id")).contains(claimId);
         call(HttpMethod.POST, "/api/claims/" + claimId + "/assign", handler, "HANDLER", null, HttpStatus.OK);
 
+        // "My claims" is paged like the queue
+        JsonNode mine = call(HttpMethod.GET, "/api/handler/claims?size=50", handler, "HANDLER", null, HttpStatus.OK);
+        assertThat(mine.get("content").findValuesAsText("id")).contains(claimId);
+        assertThat(mine.get("page").get("size").asInt()).isEqualTo(50);
+
+        // Staff only see their own team's claims
+        call(HttpMethod.GET, "/api/claims/" + claimId, "sg-motor-manager", "MANAGER", null, HttpStatus.OK);
+        call(HttpMethod.GET, "/api/claims/" + claimId, "sg-property-handler-1", "HANDLER", null,
+                HttpStatus.FORBIDDEN);
+        call(HttpMethod.GET, "/api/claims/" + claimId, "sg-property-manager", "MANAGER", null,
+                HttpStatus.FORBIDDEN);
+
         // Information round trip
         JsonNode request = call(HttpMethod.POST, "/api/claims/" + claimId + "/information-requests", handler, "HANDLER",
                 Map.of("question", "Police report number?"), HttpStatus.CREATED);

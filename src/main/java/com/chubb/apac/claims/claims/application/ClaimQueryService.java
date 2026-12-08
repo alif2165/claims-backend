@@ -7,6 +7,7 @@ import com.chubb.apac.claims.claims.domain.ClaimStatus;
 import com.chubb.apac.claims.claims.persistence.ClaimRepository;
 import com.chubb.apac.claims.common.Actor;
 import com.chubb.apac.claims.common.Role;
+import com.chubb.apac.claims.common.error.ForbiddenException;
 import com.chubb.apac.claims.common.error.NotFoundException;
 import com.chubb.apac.claims.reference.StaffMember;
 import com.chubb.apac.claims.reference.ClaimsProperties;
@@ -38,13 +39,23 @@ public class ClaimQueryService {
         this.properties = properties;
     }
 
-    /** Claimants may only see their own claims; staff may see any claim. */
+    /**
+     * Claimants may only see their own claims. Handlers and managers may only see claims of
+     * their own team (need-to-know: claims carry personal and financial data).
+     */
     public ClaimDetail getClaim(Actor actor, UUID claimId) {
         Claim claim = claims.findByIdAndMarket(claimId, properties.region())
                 .orElseThrow(() -> new NotFoundException("Claim " + claimId + " not found"));
         if (actor.role() == Role.CLAIMANT && !claim.isOwnedBy(actor.id())) {
             // 404 rather than 403 so claimants can't probe which claim ids exist.
             throw new NotFoundException("Claim " + claimId + " not found");
+        }
+        if (actor.isStaff()) {
+            StaffMember member = requireStaff(actor, actor.role());
+            if (!member.getTeamId().equals(claim.getTeamId())) {
+                throw new ForbiddenException("Claim " + claim.getClaimNumber() + " belongs to team "
+                        + claim.getTeamId() + "; " + actor.id() + " is in " + member.getTeamId());
+            }
         }
         return ClaimDetail.of(claim, actor.isStaff());
     }
