@@ -34,6 +34,9 @@ claims:
   # Which region this deployment serves. REQUIRED: set CLAIMS_REGION (e.g. SG, MY) wherever the app is deployed.
   # Same build for every region; each region has its own database and Kafka.
   region: ${CLAIMS_REGION}
+  # Browser origins allowed to call /api/** (comma-separated). Set CLAIMS_CORS_ALLOWED_ORIGINS per environment.
+  cors:
+    allowed-origins: ${CLAIMS_CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173}
   # Supported regions: claim currency and local timezone (used to display times in the region's DB).
   # Region codes are placeholders (ASSUMPTION) for the six markets.
   regions:

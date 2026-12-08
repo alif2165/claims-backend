@@ -62,6 +62,8 @@ services:
     environment:
       # Region this deployment serves. Same image everywhere; set per region (e.g. CLAIMS_REGION=MY).
       CLAIMS_REGION: ${CLAIMS_REGION:-SG}
+      # Browser front-end origins allowed by CORS (comma-separated)
+      CLAIMS_CORS_ALLOWED_ORIGINS: ${CLAIMS_CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://localhost:5173}
       DB_URL: jdbc:postgresql://postgres:5432/claims
       DB_USER: claims
       DB_PASSWORD: claims
