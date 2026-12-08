@@ -34,7 +34,9 @@ sequenceDiagram
     S-->>C: 201 claim number, policy, SUBMITTED, COVERED or NOT_COVERED (422 if no policy of that line)
     S--)C: notification "We have received your claim"
     H->>S: GET /api/handler/queue
-    S-->>H: unassigned claims for my team, oldest first
+    S-->>H: unassigned claims for my team, oldest first (paged)
+    H->>S: GET /api/handler/claims
+    S-->>H: my open claims, oldest first (paged)
     H->>S: POST /api/claims/{id}/assign
     S-->>H: 200 IN_REVIEW (409 if someone else took it)
     H->>S: PUT /api/claims/{id}/reserve
@@ -44,11 +46,20 @@ sequenceDiagram
     S--)C: notification "We need more information: ..."
     C->>S: POST .../information-requests/{reqId}/response
     S-->>C: 200 IN_REVIEW
+    opt manager moves a stuck claim to another handler
+        M->>S: POST /api/claims/{id}/reassign (handlerId, reason)
+        S-->>M: 200 (403 other team, 422 handler not in the team, 409 closed claim)
+    end
+    opt claimant changes their mind while the claim is open
+        C->>S: POST /api/claims/{id}/withdraw (reason)
+        S-->>C: 200 WITHDRAWN (409 once decided)
+        S--)C: notification "has been withdrawn as you requested"
+    end
     alt covered and loss above excess
         H->>S: POST /api/claims/{id}/settle (assessed loss)
         S-->>H: 200 SETTLED, payout = min(loss - excess, limit)
         S--)C: notification "settled for 4200 SGD"
-    else not covered, or loss within excess
+    else not covered, or loss within excess (also while awaiting information)
         H->>S: POST /api/claims/{id}/reject (reason code)
         S-->>H: 200 REJECTED (422 if the code doesn't match the coverage check)
         S--)C: notification "not approved. Reason: ..."
@@ -137,6 +148,12 @@ sequenceDiagram
     Q->>DB: claims WHERE team = my team AND status = SUBMITTED ORDER BY reported_at
     DB-->>Q: page of claims
     Q-->>H1: 200 queue (oldest first)
+
+    H1->>API: GET /api/handler/claims?page=0&size=20
+    API->>Q: myOpenClaims(actor, page)
+    Q->>Staff: require(actor, HANDLER)
+    Q->>DB: claims WHERE assigned handler = me AND status IN (IN_REVIEW, AWAITING_INFORMATION) ORDER BY reported_at
+    Q-->>H1: 200 page {content, totalElements, totalPages, ...}
 
     par both handlers click "pick up" at the same time
         H1->>API: POST /api/claims/{id}/assign
@@ -279,6 +296,7 @@ sequenceDiagram
     participant N as Notifications
 
     H->>API: POST /api/claims/{id}/reject {reasonCode, reason?}
+    Note over H,API: allowed while the claim waits for the claimant (settle is not: it still needs the answer)
     alt reasonCode missing
         API-->>H: 400 (validation)
     else reasonCode given
@@ -286,7 +304,9 @@ sequenceDiagram
         Cmd->>Claim: reject(handler, reasonCode, reason)
         Claim->>Claim: coverage code (POLICY_CANCELLED, OUTSIDE_POLICY_PERIOD, PERIL_NOT_COVERED) must be in the coverage check, else 422
         Claim->>Claim: OTHER needs a note, else 422, otherwise the code's standard wording is used
-        Claim->>Claim: IN_REVIEW → REJECTED, decision_code, decision_reason, decided_at, history
+        Claim->>Claim: IN_REVIEW or AWAITING_INFORMATION → REJECTED (409 from any other status)
+        Claim->>Claim: decision_code, decision_reason, decided_at, history
+        Claim->>Claim: open information requests → CANCELLED (the claimant can no longer answer them)
         Claim->>Claim: release reserve if any (ReserveChanged), registerEvent(ClaimRejected)
         Cmd->>DB: save (COMMIT)
         API-->>H: 200 {status: REJECTED}
@@ -303,8 +323,10 @@ sequenceDiagram
 sequenceDiagram
     autonumber
     actor C as Claimant
+    actor S as Staff (handler or manager)
     participant API as ClaimantController
     participant Q as ClaimQueryService
+    participant Staff as StaffDirectory
     participant DB as PostgreSQL
 
     C->>API: GET /api/claims/{id}
@@ -321,6 +343,18 @@ sequenceDiagram
     API->>Q: claimsOfClaimant(actor)
     Q->>DB: claims WHERE claimant = me AND market = region ORDER BY reported_at DESC
     API-->>C: 200 list
+
+    S->>API: GET /api/claims/{id}
+    API->>Q: getClaim(actor, id)
+    Q->>DB: claim by id AND market = CLAIMS_REGION
+    Q->>Staff: require(actor, role), same region (403 otherwise)
+    alt staff member's team is not the claim's team
+        Q-->>API: Forbidden
+        API-->>S: 403 (staff only see their own team's claims)
+    else same team
+        Q->>Q: ClaimDetail, staff view: reserve, team, handler, coverage
+        API-->>S: 200 full claim
+    end
 ```
 
 ---
@@ -383,9 +417,9 @@ sequenceDiagram
 | Exception | HTTP |
 |---|---|
 | missing / bad actor headers | 401 |
-| `ForbiddenException` (wrong role, other team, other region, not assigned handler) | 403 |
+| `ForbiddenException` (wrong role, other team incl. viewing or reassigning its claims, other region, not assigned handler, withdrawing someone else's claim) | 403 |
 | `NotFoundException` | 404 |
-| `InvalidTransitionException`, optimistic-lock conflict | 409 |
+| `InvalidTransitionException` (e.g. settle while awaiting information, withdraw or reassign a closed claim), optimistic-lock conflict | 409 |
 | `BusinessRuleException` (e.g. future incident date, not the claimant's policy, settling an uncovered claim, loss within the excess, bad groupBy) | 422 |
 | Bean validation on request body | 400 |
 
@@ -410,10 +444,86 @@ sequenceDiagram
         App-->>Ops: startup fails: "CLAIMS_REGION is not set ..." / "Unknown region 'XX'"
     else valid
         App->>FW: migrate
-        FW->>DB: V1 schema, V2 reference data (if not applied)
+        FW->>DB: V1 schema, V2 reference data, V3 policies, V4-V5 statuses (if not applied)
         App->>K: create topic claims.claim-events if missing (3 partitions)
         App->>App: start Kafka listener (group "notifications")
         App->>DB: ALTER DATABASE ... SET timezone TO 'Asia/Kuala_Lumpur' (display only)
         App-->>Ops: log "CLAIMS REGION=MY currency=MYR", /actuator/info shows region MY
+    end
+```
+
+---
+
+## 11. Manager reassigns a claim
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor M as Manager
+    participant API as HandlerController
+    participant Cmd as ClaimCommandService
+    participant Staff as StaffDirectory
+    participant Claim as Claim (aggregate)
+    participant DB as PostgreSQL
+    participant K as Kafka
+
+    M->>API: POST /api/claims/{id}/reassign {handlerId, reason?}
+    alt handlerId missing
+        API-->>M: 400 (validation)
+    else
+        API->>Cmd: reassign(actor, id, handlerId, reason)
+        Cmd->>Staff: require(actor, MANAGER), same region (403 otherwise)
+        Cmd->>Staff: requireHandler(handlerId)
+        Staff-->>Cmd: handler (422 if unknown, not a handler, or other region)
+        Cmd->>DB: load claim
+        Cmd->>Claim: reassign(manager, managerTeam, handler, handlerTeam, reason)
+        alt manager not in the claim's team
+            Claim-->>Cmd: 403
+        else new handler not in the claim's team, or already assigned to them
+            Claim-->>Cmd: 422
+        else claim SETTLED, REJECTED or WITHDRAWN
+            Claim-->>Cmd: 409
+        else open claim
+            Claim->>Claim: SUBMITTED → IN_REVIEW, or same status with a history row "Reassigned from h1 to h2"
+            Claim->>Claim: assigned handler = new handler, registerEvent(ClaimReassigned)
+            Cmd->>DB: save (COMMIT, version + 1)
+            API-->>M: 200 {status, assignedHandlerId}
+            Note over K: ClaimReassigned published after commit (no claimant notification)
+        end
+    end
+```
+
+---
+
+## 12. Claimant withdraws a claim
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor C as Claimant
+    participant API as ClaimantController
+    participant Cmd as ClaimCommandService
+    participant Claim as Claim (aggregate)
+    participant DB as PostgreSQL
+    participant K as Kafka
+    participant N as Notifications
+
+    C->>API: POST /api/claims/{id}/withdraw {reason?}
+    API->>Cmd: withdraw(actor, id, reason)
+    Cmd->>Cmd: require role CLAIMANT (403)
+    Cmd->>DB: load claim
+    Cmd->>Claim: withdraw(claimant, reason)
+    alt not the claimant's claim
+        Claim-->>Cmd: 403
+    else already SETTLED, REJECTED or WITHDRAWN
+        Claim-->>Cmd: 409
+    else SUBMITTED, IN_REVIEW or AWAITING_INFORMATION
+        Claim->>Claim: → WITHDRAWN (terminal), decision_reason, decided_at, history
+        Claim->>Claim: open information requests → CANCELLED
+        Claim->>Claim: release reserve if any (ReserveChanged), registerEvent(ClaimWithdrawn)
+        Cmd->>DB: save (COMMIT)
+        API-->>C: 200 {status: WITHDRAWN}
+        K-->>N: ClaimWithdrawn
+        N--)C: "Your claim ... has been withdrawn as you requested."
     end
 ```

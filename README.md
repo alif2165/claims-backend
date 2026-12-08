@@ -46,7 +46,7 @@ It walks the core flow: claimant reports → handler picks up (and a second hand
 
 ### Postman and checking the data
 
-- Postman collection: [`postman/claims-backend.postman_collection.json`](postman/claims-backend.postman_collection.json) (55 requests, run in order with the Collection Runner)
+- Postman collection: [`postman/claims-backend.postman_collection.json`](postman/claims-backend.postman_collection.json) (70 requests, run in order with the Collection Runner)
 - How to inspect Postgres and Kafka: [docs/VERIFY.md](docs/VERIFY.md)
 
 ### Run the app from your IDE instead
@@ -75,15 +75,17 @@ Seeded teams: one per region × line of business, ids like `SG-MOTOR`, `SG-PROPE
 | Claimant | `GET /api/policies/mine` | My policies in this region and the perils each covers (limit, excess) |
 | Claimant | `POST /api/claims` | Report an incident: line of business, peril, date, description. The backend finds the claimant's policy (optional `policyNumber` only to choose between several) and flags the claim COVERED or NOT_COVERED; 422 if they have no policy of that line |
 | Claimant | `GET /api/claims/mine` | My claims |
-| Claimant / staff | `GET /api/claims/{id}` | Status, timeline, information requests, decision |
+| Claimant / staff | `GET /api/claims/{id}` | Status, timeline, information requests, decision. Claimants: own claims only; staff: own team's claims only |
 | Claimant | `POST /api/claims/{id}/information-requests/{reqId}/response` | Answer a request |
+| Claimant | `POST /api/claims/{id}/withdraw` | Withdraw an open claim (status WITHDRAWN, reserve released) |
 | Handler | `GET /api/handler/queue` | Unassigned claims for my team, oldest first (paged) |
-| Handler | `GET /api/handler/claims` | My open claims |
+| Handler | `GET /api/handler/claims` | My open claims, oldest first (paged) |
 | Handler | `POST /api/claims/{id}/assign` | Pick up a claim |
 | Handler | `POST /api/claims/{id}/information-requests` | Ask the claimant for information |
 | Handler | `PUT /api/claims/{id}/reserve` | Set the estimated liability |
 | Handler | `POST /api/claims/{id}/settle` | Decision: settle with the assessed loss; payout = min(loss − excess, limit). 422 if not covered or within the excess |
-| Handler | `POST /api/claims/{id}/reject` | Decision: reject with a reason code (coverage codes must match the coverage check) |
+| Handler | `POST /api/claims/{id}/reject` | Decision: reject with a reason code (coverage codes must match the coverage check); also allowed while awaiting information |
+| Manager | `POST /api/claims/{id}/reassign` | Move a claim to another handler in the team (e.g. the current one is away) |
 | Manager | `GET /api/teams/{teamId}/workload` | Claims by status, unassigned, per-handler load |
 | Manager | `GET /api/teams/{teamId}/performance?from&to` | Decisions and cycle times per handler |
 | Manager | `GET /api/exposure?groupBy=lineOfBusiness\|team\|market` | Outstanding liability in this region (sum of open reserves) |
@@ -91,6 +93,8 @@ Seeded teams: one per region × line of business, ids like `SG-MOTOR`, `SG-PROPE
 Errors are RFC 7807 `application/problem+json`: 400 validation, 401 missing identity, 403 not allowed, 404 not found, 409 invalid state or concurrent update, 422 business rule.
 
 Kafka: every state change is published to `claims.claim-events` (key = claim id).
+
+CORS: browser front ends on the origins in `CLAIMS_CORS_ALLOWED_ORIGINS` (default `http://localhost:3000,http://localhost:5173`) may call `/api/**`, including the `X-Actor-*` headers.
 
 ## Tests
 
@@ -101,7 +105,9 @@ Kafka: every state change is published to `claims.claim-events` (key = claim id)
 - `ClaimStatusTest`: every (from, to) status pair against the agreed lifecycle
 - `ClaimTest`: aggregate rules (who may act, payout from the policy, reason codes, reserve release, audit)
 - `PolicyTest`: coverage rules (cancelled, outside the period, peril not covered, lapsed but in period) and which policy a claim falls under (incident date, closest match, ambiguity)
-- `ClaimsIntegrationTest`: real Postgres + Kafka: full flow with events and notification, concurrent pick-up, workload and exposure
+- `ClaimNotificationListenerTest`: a redelivered event notifies once; unreadable messages are skipped
+- `ClaimantControllerTest`, `HandlerControllerTest`, `WorkloadControllerTest`, `CorsTest`: web layer only: validation (400), identity (401), error mapping (403/404/409/422) as problem+json, CORS
+- `ClaimsIntegrationTest`: real Postgres + Kafka: full flow with events and notification, concurrent pick-up, workload and exposure, coverage, reassign and withdraw, team-only views, manager authorisation
 
 ## Layout
 

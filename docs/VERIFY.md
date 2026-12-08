@@ -40,7 +40,7 @@ FROM claim_status_history h JOIN claim c ON c.id = h.claim_id
 WHERE c.claim_number = 'CLM-SG-2026-000001'
 ORDER BY h.occurred_at;
 
--- Information requests and answers
+-- Information requests and answers (status OPEN, ANSWERED, or CANCELLED when the claim was rejected or withdrawn)
 SELECT c.claim_number, r.status, r.question, r.response, r.requested_at, r.answered_at
 FROM information_request r JOIN claim c ON c.id = r.claim_id ORDER BY r.requested_at DESC;
 

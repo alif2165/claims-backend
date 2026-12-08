@@ -154,13 +154,18 @@ stateDiagram-v2
     AWAITING_INFORMATION --> IN_REVIEW: claimant responds
     IN_REVIEW --> SETTLED: handler settles (covered, loss above excess)
     IN_REVIEW --> REJECTED: handler rejects (reason code)
+    AWAITING_INFORMATION --> REJECTED: handler rejects (e.g. no response)
+    SUBMITTED --> WITHDRAWN: claimant withdraws
+    IN_REVIEW --> WITHDRAWN: claimant withdraws
+    AWAITING_INFORMATION --> WITHDRAWN: claimant withdraws
     SETTLED --> [*]
     REJECTED --> [*]
+    WITHDRAWN --> [*]
 ```
 
 | Rule | Where |
 |---|---|
-| Allowed transitions | one table in `ClaimStatus`; tested for all 25 pairs |
+| Allowed transitions | one table in `ClaimStatus`; tested for all 36 pairs |
 | Only a handler in the claim's team can pick it up | `Claim.assignTo` |
 | Only the assigned handler can request info / reserve / decide | `Claim.requireAssignedHandler` |
 | Only the claimant who owns the claim can answer, once | `Claim.provideInformation` |
@@ -169,6 +174,10 @@ stateDiagram-v2
 | Coverage rules (cancelled, period, peril) | `Policy.checkCoverage` |
 | Every transition is audited and emits an event | `Claim.transitionTo` (single choke point) |
 | Two handlers can't both pick up | `@Version` → 409 |
+| Only a manager of the claim's team can reassign, to a handler in that team; any open claim | `Claim.reassign` |
+| Only the claimant can withdraw, from any open status; reserve released | `Claim.withdraw` |
+| Rejecting or withdrawing cancels open information requests | `InformationRequest.cancel` |
+| Staff can only view claims of their own team | `ClaimQueryService.getClaim` |
 
 I proposed a separate APPROVED state before SETTLED; the decision was to settle directly for now (journal). No state-machine library: five states read better as code.
 
@@ -179,7 +188,7 @@ I proposed a separate APPROVED state before SETTLED; the decision was to settle 
 | REST (sync) | Kafka (async) |
 |---|---|
 | All claimant, handler and manager commands and queries | `claims.claim-events`, key = claim id, 3 partitions |
-| | 7 event types: ClaimReported, ClaimAssigned, InformationRequested, InformationProvided, ReserveChanged, ClaimSettled, ClaimRejected |
+| | 9 event types: ClaimReported, ClaimAssigned, ClaimReassigned, InformationRequested, InformationProvided, ReserveChanged, ClaimSettled, ClaimRejected, ClaimWithdrawn |
 | | Consumer: Claimant Notifications (group `notifications`); dedupes on eventId |
 
 - **Publish after commit** (`@TransactionalEventListener(AFTER_COMMIT)`): consumers never see an event for a rolled-back change. **Accepted gap:** a crash between commit and send loses the event. Fix: transactional outbox.
@@ -205,8 +214,10 @@ I proposed a separate APPROVED state before SETTLED; the decision was to settle 
 - Claims are in the region's local currency (taken from config, not the request); no FX.
 - Timestamps are stored as absolute instants (`TIMESTAMPTZ`) and displayed in the region's local timezone in its database; the API returns UTC and clients convert for display.
 - Staff belong to exactly one region and can only use that region's deployment.
-- Staff can view any claim; managers see their own team's workload/performance and portfolio-wide exposure.
-- A claim can only be rejected from IN_REVIEW (not while awaiting information).
+- Handlers and managers can only view claims of their own team; managers see their own team's workload/performance and the region's exposure.
+- A claim can be rejected from IN_REVIEW or AWAITING_INFORMATION (so it isn't stuck when the claimant never answers); it can't be settled while information is outstanding.
+- Reassigning is a manager action; a handler can't hand a claim back to the queue themselves.
+- A browser front end is expected on another origin; allowed origins are configuration (`CLAIMS_CORS_ALLOWED_ORIGINS`).
 - Policies: the holder is identified by the claimant's id, which is how the backend finds a claimant's policies without a policy number; a CANCELLED policy is treated as void (no cancellation date modelled); a LAPSED policy still covers incidents inside its period; one limit and one excess per peril, per claim (no annual aggregate limits); the claim's currency is the policy's.
 - Claims reported before the policy module existed have no coverage check; they can be rejected but not settled.
 
@@ -218,7 +229,7 @@ I proposed a separate APPROVED state before SETTLED; the decision was to settle 
 | Document / photo upload | Needs blob storage; requests are text for now |
 | Policy administration (issuing, premiums, endorsements, renewals), payments, fraud checks | External systems; `policy` is a small read-only stand-in for coverage decisions |
 | Auto-decline of uncovered claims, annual aggregate limits, multiple insured items per policy | Kept the handler in the loop; cut for time |
-| APPROVED state, authority limits, withdraw, reopen, reassign | Cut for time (decisions in journal) |
+| APPROVED state, authority limits, reopen | Cut for time (decisions in journal) |
 | SLA timers / escalation, auto-close when the claimant doesn't respond | Scheduler + rules; next after the outbox |
 | Transactional outbox, DLQ, schema registry | Agreed trade-off for the time box |
 | Separate services, Kubernetes, CI/CD | Monolith decision (section 2) |
@@ -237,10 +248,12 @@ I proposed a separate APPROVED state before SETTLED; the decision was to settle 
 
 ## 10. Tests
 
-57 tests (`./mvnw test`, needs Docker):
+102 tests (`./mvnw test`, needs Docker):
 - **Unit:** exhaustive transition matrix; claim rules (payout = loss − excess capped at limit, below-excess, uncovered claims, reason codes); coverage rules (cancelled, outside period, peril not covered, lapsed but in period); which policy a claim falls under (incident date, closest match, ambiguity).
-- **Integration (Testcontainers Postgres + Kafka, deployed as region SG):** full flow including the 7 events in order on the topic and the claimant notification; concurrent pick-up gives exactly one 200 and one 409; workload/exposure figures and team isolation; staff from another region get 403; the policy decides the outcome (hard checks give 422, an uncovered claim can't be settled and can only be rejected for the reason the check found).
-- Not done: controller slice tests, contract tests, load tests.
+- **Integration (Testcontainers Postgres + Kafka, deployed as region SG):** full flow including the 7 events in order on the topic and the claimant notification; concurrent pick-up gives exactly one 200 and one 409; workload/exposure figures and team isolation; staff from another region get 403; the policy decides the outcome (hard checks give 422, an uncovered claim can't be settled and can only be rejected for the reason the check found); reassign and withdraw; staff see only their team's claims; manager views refuse other teams, other regions, non-managers and a handler posing as a manager.
+- **Web layer (`@WebMvcTest`, services mocked):** validation (400), identity (401) and mapping of domain errors to 403/404/409/422 problem+json; CORS preflight.
+- **Notifications:** a redelivered event notifies once; unreadable messages are skipped rather than retried forever.
+- Not done: contract tests, load tests.
 
 ## 11. How AI was used
 
