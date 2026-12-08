@@ -64,17 +64,17 @@ class PolicyTest {
                 .cover(Peril.THIRD_PARTY, BigDecimal.TEN, BigDecimal.ZERO))
                 .isInstanceOf(IllegalArgumentException.class);
     }
-    private static Policy motor(String number, PolicyStatus status, String from, String to) {
-        return new Policy(number, "cust-1", "SG", LineOfBusiness.MOTOR, status, LocalDate.parse(from),
-                LocalDate.parse(to), "SGD")
-                .cover(Peril.ACCIDENTAL_DAMAGE, new BigDecimal("80000"), new BigDecimal("2000"));
+    private static PolicySnapshot motor(String number, PolicyStatus status, String from, String to) {
+        return PolicySnapshot.of(new Policy(number, "cust-1", "SG", LineOfBusiness.MOTOR, status,
+                LocalDate.parse(from), LocalDate.parse(to), "SGD")
+                .cover(Peril.ACCIDENTAL_DAMAGE, new BigDecimal("80000"), new BigDecimal("2000")));
     }
 
     @Test
     void incidentDatePicksBetweenLapsedAndCurrentPolicy() {
-        Policy lapsed = motor("SG-MOTOR-0001", PolicyStatus.LAPSED, "2025-06-01", "2026-05-31");
-        Policy current = motor("SG-MOTOR-0002", PolicyStatus.ACTIVE, "2026-06-01", "2027-05-31");
-        List<Policy> both = List.of(lapsed, current);
+        PolicySnapshot lapsed = motor("SG-MOTOR-0001", PolicyStatus.LAPSED, "2025-06-01", "2026-05-31");
+        PolicySnapshot current = motor("SG-MOTOR-0002", PolicyStatus.ACTIVE, "2026-06-01", "2027-05-31");
+        List<PolicySnapshot> both = List.of(lapsed, current);
 
         assertThat(PolicyService.choose(both, Peril.ACCIDENTAL_DAMAGE, LocalDate.parse("2026-05-20")))
                 .isSameAs(lapsed);
@@ -84,8 +84,8 @@ class PolicyTest {
 
     @Test
     void whenNothingCoversTheClosestPolicyIsChosen() {
-        Policy lapsed = motor("SG-MOTOR-0001", PolicyStatus.LAPSED, "2025-06-01", "2026-05-31");
-        Policy current = motor("SG-MOTOR-0002", PolicyStatus.ACTIVE, "2026-06-01", "2027-05-31");
+        PolicySnapshot lapsed = motor("SG-MOTOR-0001", PolicyStatus.LAPSED, "2025-06-01", "2026-05-31");
+        PolicySnapshot current = motor("SG-MOTOR-0002", PolicyStatus.ACTIVE, "2026-06-01", "2027-05-31");
 
         // Before either policy started: both are outside their period, so take the most recent
         assertThat(PolicyService.choose(List.of(lapsed, current), Peril.ACCIDENTAL_DAMAGE,
@@ -97,8 +97,8 @@ class PolicyTest {
 
     @Test
     void twoPoliciesCoveringTheSameIncidentIsAmbiguous() {
-        Policy car1 = motor("SG-MOTOR-0002", PolicyStatus.ACTIVE, "2026-06-01", "2027-05-31");
-        Policy car2 = motor("SG-MOTOR-0003", PolicyStatus.ACTIVE, "2026-01-01", "2026-12-31");
+        PolicySnapshot car1 = motor("SG-MOTOR-0002", PolicyStatus.ACTIVE, "2026-06-01", "2027-05-31");
+        PolicySnapshot car2 = motor("SG-MOTOR-0003", PolicyStatus.ACTIVE, "2026-01-01", "2026-12-31");
 
         assertThatThrownBy(() -> PolicyService.choose(List.of(car1, car2), Peril.ACCIDENTAL_DAMAGE,
                 LocalDate.parse("2026-11-30")))

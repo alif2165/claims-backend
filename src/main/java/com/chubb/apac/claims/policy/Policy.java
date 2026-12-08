@@ -16,8 +16,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Aggregate root: a policy and the perils it covers. The claims module only reads it,
- * through {@link #checkCoverage}, so the coverage rules live in one place.
+ * Aggregate root: a policy and the perils it covers, as stored in Postgres. The rest of the app
+ * only sees it as a {@link PolicySnapshot}, which is what {@link PolicyCache} keeps in Redis.
  */
 @Entity
 public class Policy {
@@ -62,25 +62,9 @@ public class Policy {
         return this;
     }
 
-    /**
-     * Is this incident covered? Collects every issue rather than stopping at the first,
-     * so the handler sees the full picture.
-     */
+    /** Is this incident covered? The rules live in {@link PolicySnapshot#checkCoverage}. */
     public CoverageCheck checkCoverage(Peril peril, LocalDate incidentDate) {
-        List<CoverageIssue> issues = new ArrayList<>();
-        if (status == PolicyStatus.CANCELLED) {
-            issues.add(CoverageIssue.POLICY_CANCELLED);
-        }
-        if (incidentDate.isBefore(effectiveFrom) || incidentDate.isAfter(effectiveTo)) {
-            issues.add(CoverageIssue.OUTSIDE_POLICY_PERIOD);
-        }
-        Optional<PolicyCoverage> coverage = coverageFor(peril);
-        if (coverage.isEmpty()) {
-            issues.add(CoverageIssue.PERIL_NOT_COVERED);
-        }
-        return new CoverageCheck(issues,
-                coverage.map(PolicyCoverage::getLimit).orElse(null),
-                coverage.map(PolicyCoverage::getExcess).orElse(null));
+        return PolicySnapshot.of(this).checkCoverage(peril, incidentDate);
     }
 
     public Optional<PolicyCoverage> coverageFor(Peril peril) {

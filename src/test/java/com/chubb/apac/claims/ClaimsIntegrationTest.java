@@ -1,6 +1,7 @@
 package com.chubb.apac.claims;
 
 import com.chubb.apac.claims.notifications.NotificationSender;
+import com.chubb.apac.claims.policy.PolicyCache;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
@@ -11,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -20,6 +22,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -57,12 +60,20 @@ class ClaimsIntegrationTest {
     @ServiceConnection
     static KafkaContainer kafka = new KafkaContainer("apache/kafka:3.9.1");
 
+    @Container
+    @ServiceConnection(name = "redis")
+    static GenericContainer<?> redis = new GenericContainer<>("redis:7-alpine").withExposedPorts(6379);
+
     @Autowired
     TestRestTemplate http;
     @Autowired
     ObjectMapper json;
     @Autowired
     JdbcTemplate db;
+    @Autowired
+    PolicyCache policyCache;
+    @Autowired
+    StringRedisTemplate redisTemplate;
     @MockitoSpyBean
     NotificationSender notifications;
 
@@ -338,6 +349,33 @@ class ClaimsIntegrationTest {
         call(HttpMethod.GET, "/api/exposure", "my-property-manager", "MANAGER", null, HttpStatus.FORBIDDEN);
     }
 
+    @Test
+    void policiesAreReadThroughTheRedisCache() throws Exception {
+        String claimant = "it-cache-" + UUID.randomUUID().toString().substring(0, 8);
+        String key = "claims:SG:policies:holder:" + claimant;
+        String first = givenPolicy(claimant, "MOTOR", "THEFT");
+        assertThat(redisTemplate.hasKey(key)).isFalse();
+
+        // Miss: read from Postgres, then stored in Redis with the TTL
+        JsonNode mine = call(HttpMethod.GET, "/api/policies/mine", claimant, "CLAIMANT", null, HttpStatus.OK);
+        assertThat(mine.findValuesAsText("policyNumber")).containsExactly(first);
+        assertThat(redisTemplate.hasKey(key)).isTrue();
+        assertThat(redisTemplate.getExpire(key)).isBetween(1L, Duration.ofMinutes(30).toSeconds());
+
+        // Hit: a policy added behind the cache's back isn't seen, proving Postgres wasn't read
+        String second = insertPolicyWithoutEvicting(claimant, "PROPERTY", "FIRE");
+        mine = call(HttpMethod.GET, "/api/policies/mine", claimant, "CLAIMANT", null, HttpStatus.OK);
+        assertThat(mine.findValuesAsText("policyNumber")).containsExactly(first);
+        // The claim report uses the same cached entry
+        call(HttpMethod.POST, "/api/claims", claimant, "CLAIMANT", reportBody("PROPERTY", "FIRE"),
+                HttpStatus.UNPROCESSABLE_ENTITY);
+
+        // After eviction the next read goes to Postgres and sees both
+        policyCache.evict(claimant);
+        mine = call(HttpMethod.GET, "/api/policies/mine", claimant, "CLAIMANT", null, HttpStatus.OK);
+        assertThat(mine.findValuesAsText("policyNumber")).containsExactlyInAnyOrder(first, second);
+    }
+
     // ------------------------------------------------------------------ helpers
 
     /** No market, currency or policy number in the body: the region and the backend's policy lookup decide them. */
@@ -356,17 +394,29 @@ class ClaimsIntegrationTest {
 
     /** An active SG policy for this claimant covering the given perils (limit 80,000, excess 500). */
     private String givenPolicy(String holder, String lob, String... perils) {
+        String number = insertPolicyWithoutEvicting(holder, lob, perils);
+        // What a policy-change hook would do: drop the holder's cached policies
+        policyCache.evict(holder);
+        return number;
+    }
+
+    /** Like givenPolicy, but straight into Postgres without evicting the cache (a change made behind its back). */
+    private String insertPolicyWithoutEvicting(String holder, String lob, String... perils) {
         UUID id = UUID.randomUUID();
         String number = "IT-" + id.toString().substring(0, 8);
         db.update("INSERT INTO policy (id, policy_number, holder_id, market, line_of_business, status, "
                 + "effective_from, effective_to, currency) "
                 + "VALUES (?, ?, ?, 'SG', ?, 'ACTIVE', DATE '2026-01-01', DATE '2027-12-31', 'SGD')",
                 id, number, holder, lob);
+        insertCoverages(id, perils);
+        return number;
+    }
+
+    private void insertCoverages(UUID policyId, String... perils) {
         for (String peril : perils) {
             db.update("INSERT INTO policy_coverage (id, policy_id, peril, coverage_limit, excess) "
-                    + "VALUES (gen_random_uuid(), ?, ?, 80000, 500)", id, peril);
+                    + "VALUES (gen_random_uuid(), ?, ?, 80000, 500)", policyId, peril);
         }
-        return number;
     }
 
     private JsonNode call(HttpMethod method, String path, String actorId, String role, Object body,

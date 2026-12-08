@@ -3,7 +3,6 @@ package com.chubb.apac.claims.policy;
 import com.chubb.apac.claims.common.Actor;
 import com.chubb.apac.claims.common.LineOfBusiness;
 import com.chubb.apac.claims.common.Role;
-import com.chubb.apac.claims.reference.ClaimsProperties;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -16,17 +15,15 @@ import java.util.List;
 public class PolicyController {
 
     private final PolicyService policies;
-    private final ClaimsProperties properties;
 
-    public PolicyController(PolicyService policies, ClaimsProperties properties) {
+    public PolicyController(PolicyService policies) {
         this.policies = policies;
-        this.properties = properties;
     }
 
     @GetMapping("/api/policies/mine")
     public List<PolicyView> myPolicies(Actor actor) {
         actor.requireRole(Role.CLAIMANT);
-        return policies.policiesOf(actor.id(), properties.region()).stream().map(PolicyView::of).toList();
+        return policies.policiesOf(actor.id()).stream().map(PolicyView::of).toList();
     }
 
     public record CoverageView(Peril peril, BigDecimal limit, BigDecimal excess) {
@@ -36,10 +33,10 @@ public class PolicyController {
                              LocalDate effectiveFrom, LocalDate effectiveTo, String currency,
                              List<CoverageView> coverages) {
 
-        static PolicyView of(Policy p) {
-            return new PolicyView(p.getPolicyNumber(), p.getLineOfBusiness(), p.getStatus(), p.getEffectiveFrom(),
-                    p.getEffectiveTo(), p.getCurrency(), p.getCoverages().stream()
-                    .map(c -> new CoverageView(c.getPeril(), c.getLimit(), c.getExcess())).toList());
+        static PolicyView of(PolicySnapshot p) {
+            return new PolicyView(p.policyNumber(), p.lineOfBusiness(), p.status(), p.effectiveFrom(),
+                    p.effectiveTo(), p.currency(), p.coverages().stream()
+                    .map(c -> new CoverageView(c.peril(), c.limit(), c.excess())).toList());
         }
     }
 }

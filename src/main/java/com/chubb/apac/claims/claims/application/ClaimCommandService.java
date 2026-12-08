@@ -12,7 +12,7 @@ import com.chubb.apac.claims.common.Role;
 import com.chubb.apac.claims.common.error.BusinessRuleException;
 import com.chubb.apac.claims.common.error.NotFoundException;
 import com.chubb.apac.claims.policy.CoverageCheck;
-import com.chubb.apac.claims.policy.Policy;
+import com.chubb.apac.claims.policy.PolicySnapshot;
 import com.chubb.apac.claims.policy.PolicyService;
 import com.chubb.apac.claims.reference.ClaimsProperties;
 import com.chubb.apac.claims.reference.StaffMember;
@@ -60,22 +60,22 @@ public class ClaimCommandService {
     public Claim report(Actor actor, ReportClaim request) {
         actor.requireRole(Role.CLAIMANT);
         String region = properties.region();
-        Policy policy = policies.resolveForClaim(actor.id(), region, request.lineOfBusiness(), request.peril(),
-                request.incidentDate(), request.policyNumber());
+        PolicySnapshot policy = policies.resolveForClaim(actor.id(), region, request.lineOfBusiness(),
+                request.peril(), request.incidentDate(), request.policyNumber());
         // Routing: within this region, the team for the line of business gets the claim.
-        Team team = teams.findByMarketAndLineOfBusiness(region, policy.getLineOfBusiness())
+        Team team = teams.findByMarketAndLineOfBusiness(region, policy.lineOfBusiness())
                 .orElseThrow(() -> new BusinessRuleException("No claims team configured for "
-                        + region + " " + policy.getLineOfBusiness()));
+                        + region + " " + policy.lineOfBusiness()));
         Instant now = clock.instant();
         if (!claimants.existsById(actor.id())) {
             var contact = request.claimant();
             claimants.save(new Claimant(actor.id(), contact.name(), contact.email(), contact.phone(), now));
         }
         CoverageCheck coverage = policy.checkCoverage(request.peril(), request.incidentDate());
-        Claim claim = Claim.report(nextClaimNumber(region, now), actor.id(), policy.getPolicyNumber(),
-                policy.getId(), region, policy.getLineOfBusiness(), request.peril(), coverage,
+        Claim claim = Claim.report(nextClaimNumber(region, now), actor.id(), policy.policyNumber(),
+                policy.id(), region, policy.lineOfBusiness(), request.peril(), coverage,
                 request.incidentDate(), request.incidentDescription(), request.incidentDetails(),
-                policy.getCurrency(), team.getId(), now);
+                policy.currency(), team.getId(), now);
         return claims.save(claim);
     }
 

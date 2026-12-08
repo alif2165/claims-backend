@@ -9,6 +9,14 @@ spring:
     open-in-view: false
     hibernate:
       ddl-auto: validate   # Flyway owns the schema; Hibernate only checks it matches
+  data:
+    redis:
+      # Policy cache (cache-aside). One Redis per region, like the database and Kafka.
+      host: ${CLAIMS_REDIS_HOST:localhost}
+      port: ${CLAIMS_REDIS_PORT:6379}
+      # Fail fast: if Redis is slow or down, the app reads policies from Postgres instead.
+      timeout: 500ms
+      connect-timeout: 500ms
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
     producer:
@@ -19,6 +27,10 @@ spring:
       auto-offset-reset: earliest   # a new consumer group starts from the beginning of the topic
 
 management:
+  health:
+    redis:
+      # Redis is only a cache: the app works without it, so it must not turn /actuator/health DOWN.
+      enabled: false
   endpoints:
     web:
       exposure:
@@ -47,6 +59,10 @@ claims:
     MY: { currency: MYR, timezone: Asia/Kuala_Lumpur }
     TH: { currency: THB, timezone: Asia/Bangkok }
   events-topic: claims.claim-events
+  # How long a customer's policies stay in Redis before they are read from Postgres again.
+  # Policies rarely change and there is no policy-change API yet, so the TTL bounds staleness.
+  policy-cache:
+    ttl: ${CLAIMS_POLICY_CACHE_TTL:30m}
 
 springdoc:
   swagger-ui:

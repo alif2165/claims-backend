@@ -52,10 +52,23 @@ services:
       timeout: 10s
       retries: 10
 
+  # Policy cache (cache-aside). Inspect with: docker compose exec redis redis-cli KEYS 'claims:*'
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "${REDIS_HOST_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   app:
     build: .
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
       kafka:
         condition: service_healthy
@@ -68,5 +81,9 @@ services:
       DB_USER: claims
       DB_PASSWORD: claims
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      CLAIMS_REDIS_HOST: redis
+      CLAIMS_REDIS_PORT: 6379
+      # How long a customer's policies stay cached (Spring duration, e.g. 30m, 1h)
+      CLAIMS_POLICY_CACHE_TTL: ${CLAIMS_POLICY_CACHE_TTL:-30m}
     ports:
       - "${APP_HOST_PORT:-8080}:8080"
