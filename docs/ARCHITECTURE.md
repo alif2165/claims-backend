@@ -283,7 +283,7 @@ I proposed a separate APPROVED state before SETTLED; the decision was to settle 
 
 ## 10. Tests
 
-110 tests (`./mvnw test`, needs Docker):
+111 tests (`./mvnw test`, needs Docker):
 - **Unit:** exhaustive transition matrix; claim rules (payout = loss − excess capped at limit, below-excess, uncovered claims, reason codes); coverage rules (cancelled, outside period, peril not covered, lapsed but in period); which policy a claim falls under (incident date, closest match, ambiguity).
 - **Integration (Testcontainers Postgres + Kafka + Redis, deployed as region SG):** full flow including the 7 events in order on the topic and the claimant notification; concurrent pick-up gives exactly one 200 and one 409; workload/exposure figures and team isolation; staff from another region get 403; the policy decides the outcome (hard checks give 422, an uncovered claim can't be settled and can only be rejected for the reason the check found); reassign and withdraw; staff see only their team's claims; manager views refuse other teams, other regions, non-managers and a handler posing as a manager; policies are served from Redis after the first read (with a TTL) and re-read from Postgres after eviction.
 - **Policy cache:** a hit skips Postgres; a miss loads and caches with the TTL; Redis down or an unreadable entry falls back to Postgres without failing the request; Redis appears in `/actuator/health` but not in the liveness/readiness probes.
