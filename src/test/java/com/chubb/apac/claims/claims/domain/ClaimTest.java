@@ -194,6 +194,18 @@ class ClaimTest {
     }
 
     @Test
+    void claimAwaitingInformationCanBeRejectedAndItsOpenRequestIsCancelled() {
+        Claim claim = inReview();
+        claim.requestInformation(HANDLER, "Police report number?", NOW);
+
+        claim.reject(HANDLER, RejectionReason.OTHER, "No response from the claimant after 30 days", NOW);
+
+        assertThat(claim.getStatus()).isEqualTo(ClaimStatus.REJECTED);
+        assertThat(claim.getInformationRequests()).singleElement()
+                .satisfies(r -> assertThat(r.getStatus()).isEqualTo(InformationRequest.Status.CANCELLED));
+    }
+
+    @Test
     void reserveCannotChangeAfterDecisionOrGoNegative() {
         Claim claim = inReview();
         assertThatThrownBy(() -> claim.setReserve(HANDLER, new BigDecimal("-1"), "x", NOW))

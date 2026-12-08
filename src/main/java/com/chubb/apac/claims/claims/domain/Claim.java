@@ -213,6 +213,7 @@ public class Claim extends AbstractAggregateRoot<Claim> {
     /**
      * Decision: decline the claim. A coverage reason code must match what the coverage check
      * found, so a covered claim can't be declined as "not covered". The claimant receives the reason.
+     * Allowed while awaiting information (e.g. the claimant never answers); open requests are cancelled.
      */
     public void reject(String handlerId, RejectionReason code, String note, Instant now) {
         requireAssignedHandler(handlerId);
@@ -230,6 +231,7 @@ public class Claim extends AbstractAggregateRoot<Claim> {
         }
         String reason = hasNote ? note : code.description();
         transitionTo(ClaimStatus.REJECTED, handlerId, Role.HANDLER, code + ": " + reason, now);
+        informationRequests.forEach(InformationRequest::cancel);
         this.decisionCode = code;
         this.decisionReason = reason;
         this.decidedAt = now;

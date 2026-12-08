@@ -14,7 +14,7 @@ import java.util.UUID;
 @Entity
 public class InformationRequest {
 
-    public enum Status { OPEN, ANSWERED }
+    public enum Status { OPEN, ANSWERED, CANCELLED }
 
     @Id
     private UUID id;
@@ -45,6 +45,13 @@ public class InformationRequest {
         this.response = response;
         this.status = Status.ANSWERED;
         this.answeredAt = now;
+    }
+
+    /** Closed without an answer because the claim was decided or withdrawn first. */
+    void cancel() {
+        if (status == Status.OPEN) {
+            this.status = Status.CANCELLED;
+        }
     }
 
     public boolean isOpen() { return status == Status.OPEN; }

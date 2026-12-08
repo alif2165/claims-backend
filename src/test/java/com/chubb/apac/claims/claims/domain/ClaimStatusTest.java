@@ -24,7 +24,8 @@ class ClaimStatusTest {
             "IN_REVIEW->AWAITING_INFORMATION",
             "IN_REVIEW->SETTLED",
             "IN_REVIEW->REJECTED",
-            "AWAITING_INFORMATION->IN_REVIEW");
+            "AWAITING_INFORMATION->IN_REVIEW",
+            "AWAITING_INFORMATION->REJECTED");
 
     static Stream<Arguments> allPairs() {
         return Arrays.stream(ClaimStatus.values())

@@ -12,6 +12,7 @@ import java.util.Set;
  * SUBMITTED -> IN_REVIEW                (handler picks up)
  * IN_REVIEW -> AWAITING_INFORMATION     (handler asks claimant for more info)
  * AWAITING_INFORMATION -> IN_REVIEW     (claimant responds)
+ * AWAITING_INFORMATION -> REJECTED      (handler declines without waiting, e.g. no response)
  * IN_REVIEW -> SETTLED | REJECTED       (handler decision; terminal)
  */
 public enum ClaimStatus {
@@ -26,7 +27,7 @@ public enum ClaimStatus {
     static {
         ALLOWED.put(SUBMITTED, EnumSet.of(IN_REVIEW));
         ALLOWED.put(IN_REVIEW, EnumSet.of(AWAITING_INFORMATION, SETTLED, REJECTED));
-        ALLOWED.put(AWAITING_INFORMATION, EnumSet.of(IN_REVIEW));
+        ALLOWED.put(AWAITING_INFORMATION, EnumSet.of(IN_REVIEW, REJECTED));
         ALLOWED.put(SETTLED, EnumSet.noneOf(ClaimStatus.class));
         ALLOWED.put(REJECTED, EnumSet.noneOf(ClaimStatus.class));
     }
