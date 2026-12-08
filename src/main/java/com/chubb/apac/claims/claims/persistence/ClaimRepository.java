@@ -18,8 +18,9 @@ public interface ClaimRepository extends JpaRepository<Claim, UUID> {
     Page<Claim> findByTeamIdAndStatusOrderByReportedAtAsc(String teamId, ClaimStatus status, Pageable pageable);
 
     /** Handler's own open claims. Served by ix_claim_handler_status. */
-    List<Claim> findByAssignedHandlerIdAndStatusInOrderByReportedAtAsc(String handlerId,
-                                                                       Collection<ClaimStatus> statuses);
+    Page<Claim> findByAssignedHandlerIdAndStatusInOrderByReportedAtAsc(String handlerId,
+                                                                       Collection<ClaimStatus> statuses,
+                                                                       Pageable pageable);
 
     /** Claimant tracking within this region. Served by ix_claim_claimant. */
     List<Claim> findByClaimantIdAndMarketOrderByReportedAtDesc(String claimantId, String market);

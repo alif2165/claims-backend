@@ -23,7 +23,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.List;
 import java.util.UUID;
 
 /**
@@ -47,8 +46,8 @@ public class HandlerController {
     }
 
     @GetMapping("/api/handler/claims")
-    public List<ClaimSummary> myClaims(Actor actor) {
-        return queries.myOpenClaims(actor);
+    public Page<ClaimSummary> myClaims(Actor actor, @PageableDefault(size = 20) Pageable pageable) {
+        return queries.myOpenClaims(actor, pageable);
     }
 
     @PostMapping("/api/claims/{claimId}/assign")

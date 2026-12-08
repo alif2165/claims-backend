@@ -62,11 +62,12 @@ public class ClaimQueryService {
                 .map(ClaimSummary::of);
     }
 
-    public List<ClaimSummary> myOpenClaims(Actor actor) {
+    /** The handler's open claims, oldest first, paged like the queue. */
+    public Page<ClaimSummary> myOpenClaims(Actor actor, Pageable pageable) {
         StaffMember handler = requireStaff(actor, Role.HANDLER);
         return claims.findByAssignedHandlerIdAndStatusInOrderByReportedAtAsc(handler.getId(),
-                        EnumSet.of(ClaimStatus.IN_REVIEW, ClaimStatus.AWAITING_INFORMATION))
-                .stream().map(ClaimSummary::of).toList();
+                        EnumSet.of(ClaimStatus.IN_REVIEW, ClaimStatus.AWAITING_INFORMATION), pageable)
+                .map(ClaimSummary::of);
     }
 
     private StaffMember requireStaff(Actor actor, Role role) {
