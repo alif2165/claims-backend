@@ -10,11 +10,11 @@ MANAGER=(-H "X-Actor-Id: sg-motor-manager" -H "X-Actor-Role: MANAGER")
 JSON=(-H "Content-Type: application/json")
 step() { printf '\n\033[1m== %s\033[0m\n' "$1"; }
 
-step "1. Claimant checks their policies, then reports a motor claim (this deployment serves region SG)"
+step "1. Claimant reports a motor claim; the backend finds their policy (this deployment serves region SG)"
 curl -s "$BASE/actuator/info" | jq .
 curl -s "${CLAIMANT[@]}" "$BASE/api/policies/mine" | jq '.[] | {policyNumber, status, perils: [.coverages[].peril]}'
 CLAIM=$(curl -s "${CLAIMANT[@]}" "${JSON[@]}" -X POST "$BASE/api/claims" -d '{
-  "policyNumber": "SG-MOTOR-0002", "peril": "ACCIDENTAL_DAMAGE",
+  "lineOfBusiness": "MOTOR", "peril": "ACCIDENTAL_DAMAGE",
   "incidentDate": "2026-12-01", "incidentDescription": "Rear-ended at a junction on Orchard Road",
   "incidentDetails": {"vehicleReg": "SGX1234A", "thirdPartyInvolved": true},
   "claimant": {"name": "Tan Wei", "email": "tan.wei@example.com"}}')

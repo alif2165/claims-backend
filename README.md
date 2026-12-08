@@ -73,7 +73,7 @@ Seeded teams: one per region × line of business, ids like `SG-MOTOR`, `SG-PROPE
 | Who | Endpoint | Purpose |
 |---|---|---|
 | Claimant | `GET /api/policies/mine` | My policies in this region and the perils each covers (limit, excess) |
-| Claimant | `POST /api/claims` | Report an incident against a policy and peril. The region and the policy decide market, currency and line of business; the claim is flagged COVERED or NOT_COVERED (422 if the policy isn't theirs) |
+| Claimant | `POST /api/claims` | Report an incident: line of business, peril, date, description. The backend finds the claimant's policy (optional `policyNumber` only to choose between several) and flags the claim COVERED or NOT_COVERED; 422 if they have no policy of that line |
 | Claimant | `GET /api/claims/mine` | My claims |
 | Claimant / staff | `GET /api/claims/{id}` | Status, timeline, information requests, decision |
 | Claimant | `POST /api/claims/{id}/information-requests/{reqId}/response` | Answer a request |
@@ -100,7 +100,7 @@ Kafka: every state change is published to `claims.claim-events` (key = claim id)
 
 - `ClaimStatusTest`: every (from, to) status pair against the agreed lifecycle
 - `ClaimTest`: aggregate rules (who may act, payout from the policy, reason codes, reserve release, audit)
-- `PolicyTest`: coverage rules (cancelled, outside the period, peril not covered, lapsed but in period)
+- `PolicyTest`: coverage rules (cancelled, outside the period, peril not covered, lapsed but in period) and which policy a claim falls under (incident date, closest match, ambiguity)
 - `ClaimsIntegrationTest`: real Postgres + Kafka: full flow with events and notification, concurrent pick-up, workload and exposure
 
 ## Layout

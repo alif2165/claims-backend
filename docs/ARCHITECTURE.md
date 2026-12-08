@@ -128,8 +128,12 @@ A claim names a **peril** (cause of loss). The policy says which perils it cover
 | MOTOR | ACCIDENTAL_DAMAGE, THEFT, THIRD_PARTY |
 | PROPERTY | FIRE, FLOOD, THEFT, ACCIDENTAL_DAMAGE |
 
-**At report (first notice of loss):**
-- *Hard checks, 422:* the policy exists, belongs to this region, is held by the claimant, and the peril fits its line of business. The policy (not the request) decides the line of business, routing team and currency.
+**At report (first notice of loss):** the claimant says what happened (line of business, peril, incident date); they don't need a policy number. The backend finds the policy (`PolicyService.resolveForClaim`):
+- Look at the claimant's policies in this region for that line of business.
+- Exactly one covers the incident → use it. That is how the incident date picks a lapsed policy for an earlier incident and the current one for a later incident.
+- More than one covers it → 422 asking for `policyNumber` (e.g. two insured cars). The optional `policyNumber` is only for this.
+- None covers it → record the claim against the closest match (fewest coverage issues, then the most recent start date) so a handler can decline it with the right reason.
+- *Hard checks, 422:* the peril fits the line of business; the claimant has at least one policy of that line; a given policy number exists, is this region's, is theirs and is that line.
 - *Coverage check, recorded not enforced:* `POLICY_CANCELLED`, `OUTSIDE_POLICY_PERIOD`, `PERIL_NOT_COVERED`. All issues are collected, and the claim is flagged `COVERED` or `NOT_COVERED`. The incident is always on record.
 
 **At decision (handler decides, system enforces):**
@@ -203,7 +207,7 @@ I proposed a separate APPROVED state before SETTLED; the decision was to settle 
 - Staff belong to exactly one region and can only use that region's deployment.
 - Staff can view any claim; managers see their own team's workload/performance and portfolio-wide exposure.
 - A claim can only be rejected from IN_REVIEW (not while awaiting information).
-- Policies: the holder is identified by the claimant's id; a CANCELLED policy is treated as void (no cancellation date modelled); a LAPSED policy still covers incidents inside its period; one limit and one excess per peril, per claim (no annual aggregate limits); the claim's currency is the policy's.
+- Policies: the holder is identified by the claimant's id, which is how the backend finds a claimant's policies without a policy number; a CANCELLED policy is treated as void (no cancellation date modelled); a LAPSED policy still covers incidents inside its period; one limit and one excess per peril, per claim (no annual aggregate limits); the claim's currency is the policy's.
 - Claims reported before the policy module existed have no coverage check; they can be rejected but not settled.
 
 ## 8. Not built (and why)
@@ -233,8 +237,8 @@ I proposed a separate APPROVED state before SETTLED; the decision was to settle 
 
 ## 10. Tests
 
-54 tests (`./mvnw test`, needs Docker):
-- **Unit:** exhaustive transition matrix; claim rules (payout = loss − excess capped at limit, below-excess, uncovered claims, reason codes); coverage rules (cancelled, outside period, peril not covered, lapsed but in period).
+57 tests (`./mvnw test`, needs Docker):
+- **Unit:** exhaustive transition matrix; claim rules (payout = loss − excess capped at limit, below-excess, uncovered claims, reason codes); coverage rules (cancelled, outside period, peril not covered, lapsed but in period); which policy a claim falls under (incident date, closest match, ambiguity).
 - **Integration (Testcontainers Postgres + Kafka, deployed as region SG):** full flow including the 7 events in order on the topic and the claimant notification; concurrent pick-up gives exactly one 200 and one 409; workload/exposure figures and team isolation; staff from another region get 403; the policy decides the outcome (hard checks give 422, an uncovered claim can't be settled and can only be rejected for the reason the check found).
 - Not done: controller slice tests, contract tests, load tests.
 

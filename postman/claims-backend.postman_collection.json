@@ -117,7 +117,8 @@
                   "pm.collectionVariables.set('claimId', c.id);",
                   "pm.collectionVariables.set('claimNumber', c.claimNumber);",
                   "pm.test('status is SUBMITTED', () => pm.expect(c.status).to.eql('SUBMITTED'));",
-                  "pm.test('policy covers it', () => pm.expect(c.coverageVerdict).to.eql('COVERED'));"
+                  "pm.test('policy covers it', () => pm.expect(c.coverageVerdict).to.eql('COVERED'));",
+                  "pm.test('backend found the current motor policy', () => pm.expect(c.policyNumber).to.eql('SG-MOTOR-0002'));"
                 ]
               }
             }
@@ -148,10 +149,10 @@
                 "claims"
               ]
             },
-            "description": "No market, currency or line of business in the body: the region (CLAIMS_REGION, SG here) and the policy decide them. SG-MOTOR-0002 is cust-postman's current motor policy (accidental damage: limit 80,000, excess 2,000), so the claim is routed to SG-MOTOR and flagged COVERED. Saves claimId.",
+            "description": "The claimant says what happened (line of business, peril, date); no policy number, market or currency. The backend finds cust-postman's motor policy in force on the incident date (SG-MOTOR-0002: accidental damage, limit 80,000, excess 2,000), routes the claim to SG-MOTOR and flags it COVERED. Saves claimId.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"policyNumber\": \"SG-MOTOR-0002\",\n  \"peril\": \"ACCIDENTAL_DAMAGE\",\n  \"incidentDate\": \"2026-12-01\",\n  \"incidentDescription\": \"Rear-ended at a junction on Orchard Road\",\n  \"incidentDetails\": {\n    \"vehicleReg\": \"SGX1234A\",\n    \"thirdPartyInvolved\": true\n  },\n  \"claimant\": {\n    \"name\": \"Tan Wei\",\n    \"email\": \"tan.wei@example.com\",\n    \"phone\": \"+65 9123 4567\"\n  }\n}",
+              "raw": "{\n  \"lineOfBusiness\": \"MOTOR\",\n  \"peril\": \"ACCIDENTAL_DAMAGE\",\n  \"incidentDate\": \"2026-12-01\",\n  \"incidentDescription\": \"Rear-ended at a junction on Orchard Road\",\n  \"incidentDetails\": {\n    \"vehicleReg\": \"SGX1234A\",\n    \"thirdPartyInvolved\": true\n  },\n  \"claimant\": {\n    \"name\": \"Tan Wei\",\n    \"email\": \"tan.wei@example.com\",\n    \"phone\": \"+65 9123 4567\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -987,7 +988,8 @@
                 "exec": [
                   "pm.test(\"status is 201\", () => pm.response.to.have.status(201));",
                   "pm.collectionVariables.set('rejectClaimId', pm.response.json().id);",
-                  "pm.test('flagged NOT_COVERED (no FLOOD on SG-PROP-0001)', () => pm.expect(pm.response.json().coverageVerdict).to.eql('NOT_COVERED'));"
+                  "pm.test('flagged NOT_COVERED (no FLOOD on SG-PROP-0001)', () => pm.expect(pm.response.json().coverageVerdict).to.eql('NOT_COVERED'));",
+                  "pm.test('recorded against SG-PROP-0001', () => pm.expect(pm.response.json().policyNumber).to.eql('SG-PROP-0001'));"
                 ]
               }
             }
@@ -1020,14 +1022,14 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"policyNumber\": \"SG-PROP-0001\",\n  \"peril\": \"FLOOD\",\n  \"incidentDate\": \"2026-12-04\",\n  \"incidentDescription\": \"Flash flood after heavy rain; water damaged flooring and cabinets\",\n  \"incidentDetails\": {\n    \"propertyType\": \"RESIDENTIAL\",\n    \"address\": \"Blk 123 Ang Mo Kio Ave 3, #08-45, Singapore 560123\",\n    \"estimatedDamage\": 6500\n  },\n  \"claimant\": {\n    \"name\": \"Tan Wei\"\n  }\n}",
+              "raw": "{\n  \"lineOfBusiness\": \"PROPERTY\",\n  \"peril\": \"FLOOD\",\n  \"incidentDate\": \"2026-12-04\",\n  \"incidentDescription\": \"Flash flood after heavy rain; water damaged flooring and cabinets\",\n  \"incidentDetails\": {\n    \"propertyType\": \"RESIDENTIAL\",\n    \"address\": \"Blk 123 Ang Mo Kio Ave 3, #08-45, Singapore 560123\",\n    \"estimatedDamage\": 6500\n  },\n  \"claimant\": {\n    \"name\": \"Tan Wei\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
                 }
               }
             },
-            "description": "SG-PROP-0001 covers fire, theft and accidental damage, not flood. The claim is still recorded (every incident is on file) but flagged NOT_COVERED."
+            "description": "The backend finds SG-PROP-0001 (the cancelled SG-PROP-0002 is a worse match). It covers fire, theft and accidental damage, not flood, so the claim is recorded but flagged NOT_COVERED."
           }
         },
         {
@@ -1324,7 +1326,7 @@
           ]
         },
         {
-          "name": "2. Fire total loss - report on SG-PROP-0001",
+          "name": "2. Fire total loss - report (backend finds SG-PROP-0001)",
           "request": {
             "method": "POST",
             "header": [
@@ -1353,7 +1355,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"policyNumber\": \"SG-PROP-0001\",\n  \"peril\": \"FIRE\",\n  \"incidentDate\": \"2026-11-20\",\n  \"incidentDescription\": \"Kitchen fire spread through the flat\",\n  \"claimant\": {\n    \"name\": \"Tan Wei\"\n  }\n}",
+              "raw": "{\n  \"lineOfBusiness\": \"PROPERTY\",\n  \"peril\": \"FIRE\",\n  \"incidentDate\": \"2026-11-20\",\n  \"incidentDescription\": \"Kitchen fire spread through the flat\",\n  \"claimant\": {\n    \"name\": \"Tan Wei\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1507,7 +1509,7 @@
           ]
         },
         {
-          "name": "6. Lapsed policy - report on SG-MOTOR-0001 after it lapsed",
+          "name": "5a. Lapsed policy still covers an incident before it lapsed",
           "request": {
             "method": "POST",
             "header": [
@@ -1536,14 +1538,67 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"policyNumber\": \"SG-MOTOR-0001\",\n  \"peril\": \"ACCIDENTAL_DAMAGE\",\n  \"incidentDate\": \"2026-07-15\",\n  \"incidentDescription\": \"Scraped a pillar in a carpark\",\n  \"claimant\": {\n    \"name\": \"Tan Wei\"\n  }\n}",
+              "raw": "{\n  \"lineOfBusiness\": \"MOTOR\",\n  \"peril\": \"THEFT\",\n  \"incidentDate\": \"2026-05-20\",\n  \"incidentDescription\": \"Car stolen from a carpark in Bishan\",\n  \"claimant\": {\n    \"name\": \"Tan Wei\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
                 }
               }
             },
-            "description": "SG-MOTOR-0001 ran to 31 May 2026; the incident is in July. (An incident before the lapse would still be covered.)"
+            "description": "SG-MOTOR-0001 lapsed on 31 May 2026, but the theft was on 20 May, inside its period: the backend picks SG-MOTOR-0001 and the claim is COVERED."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 201\", () => pm.response.to.have.status(201));",
+                  "pm.test('SG-MOTOR-0001', () => pm.expect(pm.response.json().policyNumber).to.eql('SG-MOTOR-0001'));",
+                  "pm.test('COVERED', () => pm.expect(pm.response.json().coverageVerdict).to.eql('COVERED'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "6. Before any policy - report a motor claim dated before both policies",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{claimantId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "CLAIMANT"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"lineOfBusiness\": \"MOTOR\",\n  \"peril\": \"ACCIDENTAL_DAMAGE\",\n  \"incidentDate\": \"2025-03-01\",\n  \"incidentDescription\": \"Scraped a pillar in a carpark\",\n  \"claimant\": {\n    \"name\": \"Tan Wei\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Neither motor policy was in force on 1 March 2025. The claim is recorded against the closest match (SG-MOTOR-0002, the most recent) and flagged NOT_COVERED: OUTSIDE_POLICY_PERIOD."
           },
           "event": [
             {
@@ -1553,14 +1608,15 @@
                 "exec": [
                   "pm.test(\"status is 201\", () => pm.response.to.have.status(201));",
                   "pm.collectionVariables.set('coverageClaimId', pm.response.json().id);",
-                  "pm.test('NOT_COVERED', () => pm.expect(pm.response.json().coverageVerdict).to.eql('NOT_COVERED'));"
+                  "pm.test('NOT_COVERED', () => pm.expect(pm.response.json().coverageVerdict).to.eql('NOT_COVERED'));",
+                  "pm.test('closest match SG-MOTOR-0002', () => pm.expect(pm.response.json().policyNumber).to.eql('SG-MOTOR-0002'));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "7. Lapsed policy - motor handler picks up",
+          "name": "7. Before any policy - motor handler picks up",
           "request": {
             "method": "POST",
             "header": [
@@ -1599,7 +1655,7 @@
           ]
         },
         {
-          "name": "8. Lapsed policy - staff view shows the coverage issue",
+          "name": "8. Before any policy - staff view shows the coverage issue",
           "request": {
             "method": "GET",
             "header": [
@@ -1638,7 +1694,7 @@
           ]
         },
         {
-          "name": "9. Lapsed policy - reject with the wrong code (422)",
+          "name": "9. Before any policy - reject with the wrong code (422)",
           "request": {
             "method": "POST",
             "header": [
@@ -1691,7 +1747,7 @@
           ]
         },
         {
-          "name": "10. Lapsed policy - reject: outside policy period",
+          "name": "10. Before any policy - reject: outside policy period",
           "request": {
             "method": "POST",
             "header": [
@@ -1772,7 +1828,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"policyNumber\": \"SG-MOTOR-0002\",\n  \"peril\": \"ACCIDENTAL_DAMAGE\",\n  \"incidentDate\": \"2026-11-30\",\n  \"incidentDescription\": \"Small dent on the rear door\",\n  \"claimant\": {\n    \"name\": \"Tan Wei\"\n  }\n}",
+              "raw": "{\n  \"lineOfBusiness\": \"MOTOR\",\n  \"peril\": \"ACCIDENTAL_DAMAGE\",\n  \"incidentDate\": \"2026-11-30\",\n  \"incidentDescription\": \"Small dent on the rear door\",\n  \"claimant\": {\n    \"name\": \"Tan Wei\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1938,7 +1994,7 @@
           ]
         },
         {
-          "name": "15. Cancelled policy - report on SG-PROP-0002",
+          "name": "15. Cancelled policy - report with an explicit policy number",
           "request": {
             "method": "POST",
             "header": [
@@ -1967,13 +2023,14 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"policyNumber\": \"SG-PROP-0002\",\n  \"peril\": \"FIRE\",\n  \"incidentDate\": \"2026-11-01\",\n  \"incidentDescription\": \"Electrical fire in the living room\",\n  \"claimant\": {\n    \"name\": \"Tan Wei\"\n  }\n}",
+              "raw": "{\n  \"lineOfBusiness\": \"PROPERTY\",\n  \"peril\": \"FIRE\",\n  \"incidentDate\": \"2026-11-01\",\n  \"incidentDescription\": \"Electrical fire in the living room\",\n  \"claimant\": {\n    \"name\": \"Tan Wei\"\n  },\n  \"policyNumber\": \"SG-PROP-0002\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
                 }
               }
-            }
+            },
+            "description": "policyNumber is optional; when given, that policy is used. SG-PROP-0002 is cancelled, so the claim is flagged NOT_COVERED: POLICY_CANCELLED."
           },
           "event": [
             {
@@ -1989,7 +2046,7 @@
           ]
         },
         {
-          "name": "16. Someone else's policy (422)",
+          "name": "16. Claimant with no property policy (422)",
           "request": {
             "method": "POST",
             "header": [
@@ -2018,7 +2075,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"policyNumber\": \"SG-PROP-0001\",\n  \"peril\": \"FIRE\",\n  \"incidentDate\": \"2026-11-01\",\n  \"incidentDescription\": \"x\",\n  \"claimant\": {\n    \"name\": \"Tan Wei\"\n  }\n}",
+              "raw": "{\n  \"lineOfBusiness\": \"PROPERTY\",\n  \"peril\": \"FIRE\",\n  \"incidentDate\": \"2026-11-01\",\n  \"incidentDescription\": \"x\",\n  \"claimant\": {\n    \"name\": \"Tan Wei\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2068,14 +2125,14 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"policyNumber\": \"SG-PROP-0001\",\n  \"peril\": \"THIRD_PARTY\",\n  \"incidentDate\": \"2026-11-01\",\n  \"incidentDescription\": \"x\",\n  \"claimant\": {\n    \"name\": \"Tan Wei\"\n  }\n}",
+              "raw": "{\n  \"lineOfBusiness\": \"PROPERTY\",\n  \"peril\": \"THIRD_PARTY\",\n  \"incidentDate\": \"2026-11-01\",\n  \"incidentDescription\": \"x\",\n  \"claimant\": {\n    \"name\": \"Tan Wei\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
                 }
               }
             },
-            "description": "THIRD_PARTY is a motor peril; SG-PROP-0001 is a property policy."
+            "description": "THIRD_PARTY is a motor peril."
           },
           "event": [
             {
@@ -2090,7 +2147,7 @@
           ]
         },
         {
-          "name": "18. Unknown policy (422)",
+          "name": "18. Unknown policy number (422)",
           "request": {
             "method": "POST",
             "header": [
@@ -2119,7 +2176,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"policyNumber\": \"SG-NOPE-9999\",\n  \"peril\": \"FIRE\",\n  \"incidentDate\": \"2026-11-01\",\n  \"incidentDescription\": \"x\",\n  \"claimant\": {\n    \"name\": \"Tan Wei\"\n  }\n}",
+              "raw": "{\n  \"lineOfBusiness\": \"PROPERTY\",\n  \"peril\": \"FIRE\",\n  \"incidentDate\": \"2026-11-01\",\n  \"incidentDescription\": \"x\",\n  \"claimant\": {\n    \"name\": \"Tan Wei\"\n  },\n  \"policyNumber\": \"SG-NOPE-9999\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2169,7 +2226,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"policyNumber\": \"MY-MOTOR-0001\",\n  \"peril\": \"THEFT\",\n  \"incidentDate\": \"2026-11-01\",\n  \"incidentDescription\": \"x\",\n  \"claimant\": {\n    \"name\": \"Tan Wei\"\n  }\n}",
+              "raw": "{\n  \"lineOfBusiness\": \"MOTOR\",\n  \"peril\": \"THEFT\",\n  \"incidentDate\": \"2026-11-01\",\n  \"incidentDescription\": \"x\",\n  \"claimant\": {\n    \"name\": \"Tan Wei\"\n  },\n  \"policyNumber\": \"MY-MOTOR-0001\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2177,6 +2234,57 @@
               }
             },
             "description": "MY policies are claimed on the MY deployment."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 422\", () => pm.response.to.have.status(422));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "20. Policy number of another line of business (422)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-Actor-Id",
+                "value": "{{claimantId}}"
+              },
+              {
+                "key": "X-Actor-Role",
+                "value": "CLAIMANT"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/claims",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "claims"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"lineOfBusiness\": \"MOTOR\",\n  \"peril\": \"THEFT\",\n  \"incidentDate\": \"2026-11-01\",\n  \"incidentDescription\": \"x\",\n  \"claimant\": {\n    \"name\": \"Tan Wei\"\n  },\n  \"policyNumber\": \"SG-PROP-0001\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "SG-PROP-0001 is a property policy, so it can't take a motor claim."
           },
           "event": [
             {
@@ -2313,7 +2421,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"policyNumber\": \"POL-SG-2026-0042\",\n  \"incidentDate\": \"2099-01-01\",\n  \"incidentDescription\": \"Rear-ended at a junction on Orchard Road\",\n  \"incidentDetails\": {\n    \"vehicleReg\": \"SGX1234A\",\n    \"thirdPartyInvolved\": true\n  },\n  \"claimant\": {\n    \"name\": \"Tan Wei\",\n    \"email\": \"tan.wei@example.com\",\n    \"phone\": \"+65 9123 4567\"\n  }\n}",
+              "raw": "{\n  \"lineOfBusiness\": \"MOTOR\",\n  \"incidentDate\": \"2099-01-01\",\n  \"incidentDescription\": \"Rear-ended at a junction on Orchard Road\",\n  \"incidentDetails\": {\n    \"vehicleReg\": \"SGX1234A\",\n    \"thirdPartyInvolved\": true\n  },\n  \"claimant\": {\n    \"name\": \"Tan Wei\",\n    \"email\": \"tan.wei@example.com\",\n    \"phone\": \"+65 9123 4567\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2451,7 +2559,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"policyNumber\": \"SG-MOTOR-0002\",\n  \"peril\": \"THEFT\",\n  \"incidentDate\": \"2026-12-01\",\n  \"incidentDescription\": \"Car stolen from a carpark in Tampines\",\n  \"incidentDetails\": {\n    \"vehicleReg\": \"SGX1234A\"\n  },\n  \"claimant\": {\n    \"name\": \"Tan Wei\",\n    \"email\": \"tan.wei@example.com\",\n    \"phone\": \"+65 9123 4567\"\n  }\n}",
+              "raw": "{\n  \"lineOfBusiness\": \"MOTOR\",\n  \"peril\": \"THEFT\",\n  \"incidentDate\": \"2026-12-01\",\n  \"incidentDescription\": \"Car stolen from a carpark in Tampines\",\n  \"incidentDetails\": {\n    \"vehicleReg\": \"SGX1234A\"\n  },\n  \"claimant\": {\n    \"name\": \"Tan Wei\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"

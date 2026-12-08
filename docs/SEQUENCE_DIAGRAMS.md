@@ -29,10 +29,9 @@ sequenceDiagram
     actor M as Manager
     participant S as Claims Backend (region SG)
 
-    C->>S: GET /api/policies/mine
-    S-->>C: my policies and the perils each covers
-    C->>S: POST /api/claims (policy, peril, incident)
-    S-->>C: 201 claim number, SUBMITTED, COVERED or NOT_COVERED (422 if not their policy)
+    C->>S: POST /api/claims (line of business, peril, incident, no policy number)
+    S->>S: find the claimant's policy for this line, peril and date
+    S-->>C: 201 claim number, policy, SUBMITTED, COVERED or NOT_COVERED (422 if no policy of that line)
     S--)C: notification "We have received your claim"
     H->>S: GET /api/handler/queue
     S-->>H: unassigned claims for my team, oldest first
@@ -80,15 +79,21 @@ sequenceDiagram
     participant K as Kafka (claims.claim-events)
     participant N as ClaimNotificationListener
 
-    C->>API: POST /api/claims {policyNumber, peril, incidentDate, description, details, claimant}
+    C->>API: POST /api/claims {lineOfBusiness, peril, incidentDate, description, details, claimant, policyNumber?}
     API->>API: resolve Actor from headers (401 if missing), validate body (400)
     API->>Cmd: report(actor, request)
     Note over Cmd: BEGIN transaction
     Cmd->>Cmd: require role CLAIMANT (403)
-    Cmd->>Pol: requireClaimablePolicy(policyNumber, claimant, region, peril)
-    Pol-->>Cmd: 422 if unknown, other region, not the holder, or peril doesn't fit the line of business
-    Pol-->>Cmd: policy (line of business, currency, coverages)
-    Cmd->>Teams: findByMarketAndLineOfBusiness(CLAIMS_REGION, policy's lob)
+    Cmd->>Pol: resolveForClaim(claimant, region, lob, peril, incidentDate, policyNumber?)
+    Pol->>DB: claimant's policies in this region for this line of business
+    alt peril doesn't fit the line, no policy of that line, or a given number isn't theirs
+        Pol-->>Cmd: 422
+    else more than one policy covers the incident and no number given
+        Pol-->>Cmd: 422 "send policyNumber to choose"
+    else exactly one covers it, or none (closest match is used)
+        Pol-->>Cmd: policy (currency, coverages)
+    end
+    Cmd->>Teams: findByMarketAndLineOfBusiness(CLAIMS_REGION, lob)
     Teams-->>Cmd: team e.g. SG-MOTOR
     Cmd->>Pol: policy.checkCoverage(peril, incidentDate)
     Pol-->>Cmd: COVERED (limit, excess) or NOT_COVERED (issues)
